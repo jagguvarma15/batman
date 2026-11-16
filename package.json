@@ -1,5 +1,5 @@
 {
-  "name": "agent-batman",
+  "name": "batman",
   "version": "0.1.0",
   "private": true,
   "description": "A proactive coding agent that listens for requests, turns authorized ones into tickets, and works each in its own Claude session.",

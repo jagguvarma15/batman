@@ -1,4 +1,4 @@
-# agent-batman
+# batman
 
 A proactive coding agent. It listens where your team already talks, takes a request from someone allowed to ask, works on it alone in its own Claude session and directory, and answers in the same conversation when there is a result.
 

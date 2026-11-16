@@ -3,7 +3,7 @@ import type { Trigger } from '../core/model.ts';
 import type { Source } from './source.ts';
 
 /** Hidden in every comment the agent posts, so it recognizes and drops its own messages. */
-export const MARKER = '<!-- agent-batman -->';
+export const MARKER = '<!-- batman -->';
 
 export interface GitHubOptions {
   repo: string;
