@@ -1,0 +1,195 @@
+// State transitions. Pure: no I/O, no clock unless one is passed in. The
+// runtime persists the state after calling these.
+
+import { gate, isAllowed, type Policy } from './gate.ts';
+import type { Disposition, EndReason, Input, Report, State, Ticket, Trigger } from './model.ts';
+
+const STOP = /^(please\s+)?(stop|cancel|abort)(\s+(it|this|that|work|working|please))*[.!]?$/i;
+
+const clock = () => new Date().toISOString();
+
+function nextId(state: State, prefix: string): string {
+  state.seq += 1;
+  return `${prefix}${state.seq}`;
+}
+
+/** The message without the leading mentions that addressed it. */
+export function requestText(text: string): string {
+  return text.replace(/^(\s*@[\w[\]-]+)+[\s,:]*/, '').trim();
+}
+
+function slug(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .slice(0, 5)
+    .join('-')
+    .slice(0, 40);
+}
+
+function record(
+  state: State,
+  trigger: Trigger,
+  kind: Disposition['kind'],
+  reason: string,
+  now: string,
+  ticketIds: string[] = [],
+): Disposition {
+  const disposition = { id: nextId(state, 'D'), triggerId: trigger.id, thread: trigger.thread, kind, reason, ticketIds, at: now };
+  state.dispositions.push(disposition);
+  return disposition;
+}
+
+function say(state: State, where: { source: string; thread: string }, text: string, now: string): void {
+  state.outbox.push({ id: nextId(state, 'O'), source: where.source, thread: where.thread, text, sent: false, at: now });
+}
+
+function addInput(state: State, ticket: Ticket, kind: Input['kind'], from: string, text: string, now: string, triggerId?: string): void {
+  ticket.inputs.push({ id: nextId(state, 'I'), kind, from, text, at: now, delivered: false, triggerId });
+}
+
+function end(ticket: Ticket, reason: EndReason, now: string): void {
+  ticket.state = 'ended';
+  ticket.end = { reason, at: now };
+}
+
+export function ticketsOn(state: State, thread: string): Ticket[] {
+  return Object.values(state.tickets).filter((ticket) => ticket.thread === thread);
+}
+
+/** Open tickets that have something to deliver and no turn running. */
+export function pending(state: State): Ticket[] {
+  return Object.values(state.tickets).filter(
+    (ticket) => ticket.state === 'open' && !ticket.running && ticket.inputs.some((input) => !input.delivered),
+  );
+}
+
+/**
+ * Take one Trigger in. Idempotent: a Trigger seen before returns null and
+ * changes nothing, so accepting it twice creates one Ticket.
+ */
+export function intake(state: State, trigger: Trigger, policy: Policy, now = clock()): Disposition | null {
+  if (state.triggers[trigger.id]) return null;
+  state.triggers[trigger.id] = trigger;
+
+  const verdict = gate(trigger, policy);
+  if (!verdict.admitted) return record(state, trigger, 'ignore', verdict.reason, now);
+
+  // A ticket a person stopped receives nothing more; work there needs a new accept.
+  const live = ticketsOn(state, trigger.thread).filter((ticket) => ticket.end?.reason !== 'stopped');
+  const open = live.filter((ticket) => ticket.state === 'open');
+  const text = requestText(trigger.text);
+
+  if (trigger.addressed && STOP.test(text)) {
+    if (open.length === 0) return record(state, trigger, 'ignore', 'asked to stop, but nothing is running on this thread', now);
+    for (const ticket of open) end(ticket, 'stopped', now);
+    const ids = open.map((ticket) => ticket.id);
+    say(state, trigger, `Stopped ${ids.join(', ')}.`, now);
+    return record(state, trigger, 'stop', `${trigger.actor.id} asked to stop`, now, ids);
+  }
+
+  // Later discussion reaches the work without anyone addressing the agent again.
+  if (open.length > 0) {
+    for (const ticket of open) addInput(state, ticket, 'followup', trigger.actor.id, trigger.text, now, trigger.id);
+    return record(state, trigger, 'followup', 'delivered to the open work on this thread', now, open.map((ticket) => ticket.id));
+  }
+
+  // An ended ticket keeps its mandate; a message resumes it if the mandate still holds.
+  const ended = live.at(-1);
+  if (ended && isAllowed(policy, ended.mandate.source, ended.mandate.actor)) {
+    ended.state = 'open';
+    delete ended.end;
+    addInput(state, ended, 'resume', trigger.actor.id, trigger.text, now, trigger.id);
+    return record(state, trigger, 'resume', 'resumed the ended work on this thread', now, [ended.id]);
+  }
+
+  if (verdict.strength !== 'explicit') {
+    return record(state, trigger, 'ignore', 'not addressed to the agent, and proactive work is not enabled', now);
+  }
+  if (!text) return record(state, trigger, 'ignore', 'addressed the agent without a request', now);
+
+  // Tickets are numbered on their own, so people see T1, T2, T3.
+  const id = `T${Object.keys(state.tickets).length + 1}`;
+  const ticket: Ticket = {
+    id,
+    name: [id.toLowerCase(), slug(text)].filter(Boolean).join('-'),
+    title: (text.split('\n')[0] ?? '').slice(0, 80),
+    source: trigger.source,
+    thread: trigger.thread,
+    mandate: {
+      policyVersion: policy.version,
+      strength: 'explicit',
+      source: trigger.source,
+      actor: trigger.actor.id,
+      triggerId: trigger.id,
+      scope: text,
+    },
+    state: 'open',
+    inputs: [],
+    reports: [],
+    running: false,
+    createdAt: now,
+  };
+  state.tickets[id] = ticket;
+  addInput(state, ticket, 'request', trigger.actor.id, text, now, trigger.id);
+  // Confirm once; after this the agent stays quiet until a person can use a result.
+  say(state, ticket, `On it. Tracking this as ${id}.`, now);
+  return record(state, trigger, 'accept', verdict.reason, now, [id]);
+}
+
+/**
+ * Apply an Executor's report. Only results a person can act on are written
+ * back to the thread; progress and "nothing to do" stay silent.
+ */
+export function applyReport(state: State, ticketId: string, report: Report, now = clock()): void {
+  const ticket = state.tickets[ticketId];
+  if (!ticket || ticket.end?.reason === 'stopped') return;
+  ticket.reports.push(report);
+
+  // A follow-up that arrived mid-turn keeps the ticket open so it is not lost.
+  const unread = ticket.inputs.some((input) => !input.delivered);
+  const link = report.url ? `\n${report.url}` : '';
+  switch (report.kind) {
+    case 'progress':
+      return;
+    case 'waiting':
+      if (report.question) say(state, ticket, `${ticket.id} needs an answer: ${report.question}`, now);
+      return;
+    case 'ready':
+      say(state, ticket, `${ticket.id} is ready: ${report.summary}${link}`, now);
+      if (!unread) end(ticket, 'completed', now);
+      return;
+    case 'blocked':
+      say(state, ticket, `${ticket.id} is blocked: ${report.summary}${report.question ? `\n${report.question}` : ''}${link}`, now);
+      return;
+    case 'failed':
+      say(state, ticket, `${ticket.id} failed: ${report.summary}`, now);
+      return;
+    case 'dropped':
+      if (!unread) end(ticket, 'dropped', now);
+      return;
+  }
+}
+
+/** A stop given as a command, outside any thread. Returns false if there was nothing to stop. */
+export function stopTicket(state: State, ticketId: string, now = clock()): boolean {
+  const ticket = state.tickets[ticketId];
+  if (!ticket || ticket.end?.reason === 'stopped') return false;
+  end(ticket, 'stopped', now);
+  say(state, ticket, `Stopped ${ticket.id}.`, now);
+  return true;
+}
+
+/** After a restart: a turn that was running when the process died is delivered a note and runs again. */
+export function recover(state: State, now = clock()): string[] {
+  const interrupted = Object.values(state.tickets).filter((ticket) => ticket.running);
+  for (const ticket of interrupted) {
+    ticket.running = false;
+    if (ticket.state === 'open') {
+      addInput(state, ticket, 'recovery', 'batman', 'Your previous turn was interrupted by a restart. Check the state of your directory and continue.', now);
+    }
+  }
+  return interrupted.map((ticket) => ticket.id);
+}
