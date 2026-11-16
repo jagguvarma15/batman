@@ -1,0 +1,23 @@
+{
+  "name": "agent-batman",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A proactive coding agent that listens for requests, turns authorized ones into tickets, and works each in its own Claude session.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": { "batman": "bin/batman.js" },
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'tests/*.test.ts'",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.325",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.2"
+  }
+}
