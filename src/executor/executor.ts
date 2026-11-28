@@ -7,6 +7,8 @@ export interface Turn {
   /** The ticket's own working directory. */
   dir: string;
   signal: AbortSignal;
+  /** Where the work goes: branch, repository, linked pull requests. */
+  facts: string[];
 }
 
 export interface TurnResult {
@@ -23,6 +25,8 @@ export interface TurnResult {
  */
 export interface Executor {
   run(turn: Turn): Promise<TurnResult>;
+  /** Prove the executor can work, such as that it is logged in. Resolves with a short detail; rejects with the fix. */
+  check?(): Promise<string>;
 }
 
 /** The message a worker receives at the start of a turn. */
@@ -30,8 +34,9 @@ export function turnPrompt(turn: Turn): string {
   const { ticket } = turn;
   const header = [
     `Ticket ${ticket.id}: ${ticket.title}`,
-    `Requested by ${ticket.mandate.actor} on ${ticket.source} (${ticket.thread}).`,
+    `Requested by ${ticket.mandate.actor} on ${ticket.source} (${ticket.threads[0]}).`,
     `Your working directory: ${turn.dir}`,
+    ...turn.facts,
   ].join('\n');
   const labels = { request: 'Request', followup: 'Follow-up', resume: 'New message on finished work', recovery: 'Note' };
   const body = turn.inputs
