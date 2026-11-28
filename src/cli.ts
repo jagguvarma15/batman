@@ -1,10 +1,12 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, exampleConfig, loadConfig, type Config } from './config.ts';
-import { stage, type Stage, type State, type Ticket } from './core/model.ts';
+import { openPullRequests, stage, type Stage, type State, type Ticket } from './core/model.ts';
 import { ClaudeExecutor } from './executor/claude.ts';
+import type { Executor } from './executor/executor.ts';
+import { checksFor, preflight } from './preflight.ts';
 import { requestStop, Runtime, statePath } from './runtime.ts';
 import { GitHubSource } from './sources/github.ts';
 import { LocalSource } from './sources/local.ts';
@@ -14,8 +16,10 @@ import { loadState } from './store.ts';
 const USAGE = `batman: a proactive coding agent
 
   batman init                       write an example ${CONFIG_FILE}
+  batman check                      check that Claude, GitHub and the checkout are ready
   batman run                        listen for requests and work on them until interrupted
   batman once                       process what is waiting, finish the work, and exit
+      --no-check                    start without checking first (run and once check by default)
   batman ask <request>              ask for work from the command line
       --thread <name>               continue an existing conversation
   batman status                     what needs you, and what is in progress
@@ -25,16 +29,30 @@ const USAGE = `batman: a proactive coding agent
   --config <path>                   use another config file
 `;
 
-function buildRuntime(config: Config): Runtime {
+function buildRuntime(config: Config, executor: Executor): Runtime {
   const sources: Source[] = [];
   if (config.sources.local) sources.push(new LocalSource(config.stateDir));
   if (config.sources.github) sources.push(new GitHubSource(config.sources.github, config.pollSeconds));
   const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
-  return new Runtime({ config, sources, executor: new ClaudeExecutor(config.executor), log });
+  return new Runtime({ config, sources, executor, log });
+}
+
+/** Run the checks and print one line each. */
+async function check(config: Config, executor: Executor): Promise<boolean> {
+  const { ok, lines } = await preflight(checksFor(config, executor));
+  for (const line of lines) console.log(line);
+  return ok;
+}
+
+/** Refuse to start listening when a request could only end in failure. */
+async function ready(config: Config, executor: Executor, skip: boolean | undefined): Promise<void> {
+  if (skip) return;
+  if (!(await check(config, executor))) throw new Error('batman cannot start: fix the items marked ✗, then run it again.');
 }
 
 /** Two agents on one state directory would both answer every request. */
 function lock(stateDir: string): () => void {
+  mkdirSync(stateDir, { recursive: true });
   const path = join(stateDir, 'runtime.pid');
   if (existsSync(path)) {
     const pid = Number(readFileSync(path, 'utf8'));
@@ -50,7 +68,7 @@ function lock(stateDir: string): () => void {
 }
 
 function line(ticket: Ticket, detail?: string): string {
-  return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.thread}`;
+  return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.threads[0]}`;
 }
 
 /** What needs a person comes first; a healthy state takes almost no space. */
@@ -64,6 +82,7 @@ export function renderStatus(state: State): string {
     ...(by.get('needs-answer') ?? []).map((ticket) => line(ticket, `Question: ${last(ticket)?.question}`)),
     ...(by.get('blocked') ?? []).map((ticket) => line(ticket, `Blocked: ${last(ticket)?.summary}`)),
     ...(by.get('failed') ?? []).map((ticket) => line(ticket, `Failed: ${last(ticket)?.summary}`)),
+    ...(by.get('review') ?? []).map((ticket) => line(ticket, `Awaiting review: ${openPullRequests(ticket).map((pr) => pr.url).join(' ')}`)),
   ];
   if (needs.length) out.push('Needs you', ...needs, '');
 
@@ -84,7 +103,12 @@ export async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { config: { type: 'string' }, thread: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    options: {
+      config: { type: 'string' },
+      thread: { type: 'string' },
+      'no-check': { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
   });
   const [command, ...rest] = positionals;
   if (!command || values.help) return void console.log(USAGE);
@@ -96,22 +120,30 @@ export async function main(argv: string[]): Promise<void> {
   }
 
   const config = loadConfig(values.config);
+  const executor = () => new ClaudeExecutor(config.executor);
   switch (command) {
+    case 'check':
+      if (!(await check(config, executor()))) process.exitCode = 1;
+      return;
     case 'run': {
+      const worker = executor();
+      await ready(config, worker, values['no-check']);
       const unlock = lock(config.stateDir);
       const abort = new AbortController();
       for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => abort.abort());
       try {
-        await buildRuntime(config).run(abort.signal);
+        await buildRuntime(config, worker).run(abort.signal);
       } finally {
         unlock();
       }
       return;
     }
     case 'once': {
+      const worker = executor();
+      await ready(config, worker, values['no-check']);
       const unlock = lock(config.stateDir);
       try {
-        await buildRuntime(config).once();
+        await buildRuntime(config, worker).once();
       } finally {
         unlock();
       }
