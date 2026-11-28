@@ -9,6 +9,15 @@ export interface Actor {
   bot: boolean;
 }
 
+/**
+ * Something that happened to a pull request rather than a person's message.
+ * It grants no authority: it reaches only the tickets already following its thread.
+ */
+export type TriggerEvent =
+  | { kind: 'ci'; conclusion: 'success' | 'failure'; sha: string }
+  | { kind: 'merged' }
+  | { kind: 'closed' };
+
 /** One immutable event from a Source. */
 export interface Trigger {
   id: string;
@@ -19,6 +28,7 @@ export interface Trigger {
   text: string;
   at: string;
   url?: string;
+  event?: TriggerEvent;
 }
 
 export type Strength = 'explicit' | 'inferred';
@@ -28,7 +38,7 @@ export interface Disposition {
   id: string;
   triggerId: string;
   thread: string;
-  kind: 'accept' | 'followup' | 'resume' | 'stop' | 'ignore';
+  kind: 'accept' | 'followup' | 'resume' | 'stop' | 'event' | 'ignore';
   reason: string;
   ticketIds: string[];
   at: string;
@@ -67,7 +77,16 @@ export interface Input {
   triggerId?: string;
 }
 
-export type EndReason = 'completed' | 'dropped' | 'stopped';
+export type EndReason = 'completed' | 'dropped' | 'stopped' | 'merged' | 'closed';
+
+/** A pull request opened from a ticket's branch. */
+export interface PullRequest {
+  number: number;
+  /** Its thread on the Source, such as owner/repo#12. */
+  thread: string;
+  state: 'open' | 'merged' | 'closed';
+  url: string;
+}
 
 /** A unit of authorized work. */
 export interface Ticket {
@@ -76,7 +95,11 @@ export interface Ticket {
   name: string;
   title: string;
   source: string;
-  thread: string;
+  /** Every thread this ticket follows. The first is where the request came from, and where replies go. */
+  threads: string[];
+  /** The branch its work is delivered on. A pull request from this branch belongs to this ticket. */
+  branch: string;
+  prs: PullRequest[];
   mandate: Mandate;
   state: 'open' | 'ended';
   end?: { reason: EndReason; at: string };
@@ -99,7 +122,7 @@ export interface Outgoing {
 }
 
 export interface State {
-  version: 1;
+  version: 2;
   seq: number;
   /** Each Source's read position, so a restart does not replay events. */
   cursors: Record<string, string>;
@@ -109,10 +132,10 @@ export interface State {
   outbox: Outgoing[];
 }
 
-export type Stage = 'needs-answer' | 'blocked' | 'failed' | 'queued' | 'working' | 'idle' | 'ended';
+export type Stage = 'needs-answer' | 'blocked' | 'failed' | 'review' | 'queued' | 'working' | 'idle' | 'ended';
 
 export function emptyState(): State {
-  return { version: 1, seq: 0, cursors: {}, triggers: {}, dispositions: [], tickets: {}, outbox: [] };
+  return { version: 2, seq: 0, cursors: {}, triggers: {}, dispositions: [], tickets: {}, outbox: [] };
 }
 
 /** What a Ticket is waiting for. The first matching rule wins. */
@@ -124,5 +147,15 @@ export function stage(ticket: Ticket): Stage {
   if (last?.kind === 'failed') return 'failed';
   if (last?.kind === 'blocked') return 'blocked';
   if (last?.question) return 'needs-answer';
+  if (last?.kind === 'ready' && openPullRequests(ticket).length > 0) return 'review';
   return 'idle';
+}
+
+export function openPullRequests(ticket: Ticket): PullRequest[] {
+  return ticket.prs.filter((pr) => pr.state === 'open');
+}
+
+/** Where a ticket's replies go: the conversation the request came from. */
+export function origin(ticket: Ticket): { source: string; thread: string } {
+  return { source: ticket.source, thread: ticket.threads[0] ?? '' };
 }
