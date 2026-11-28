@@ -1,12 +1,13 @@
-import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config } from './config.ts';
-import { applyReport, intake, pending, recover, stopTicket } from './core/engine.ts';
+import { applyReport, intake, linkPullRequests, pending, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
-import type { State, Ticket } from './core/model.ts';
+import { openPullRequests, type State, type Ticket } from './core/model.ts';
+import { ProcessError, run } from './process.ts';
 import type { Executor, TurnResult } from './executor/executor.ts';
+import { MARKER } from './sources/github.ts';
 import type { Source } from './sources/source.ts';
 import { loadState, saveState } from './store.ts';
 
@@ -102,7 +103,9 @@ export class Runtime {
       if (!force && Date.now() - last < source.interval * 1000) continue;
       this.polledAt.set(source.name, Date.now());
       try {
-        const { triggers, cursor } = await source.poll(this.state.cursors[source.name]);
+        const follow = Object.values(this.state.tickets).flatMap((ticket) => openPullRequests(ticket).map((pr) => pr.thread));
+        const { triggers, cursor, pullRequests } = await source.poll(this.state.cursors[source.name], follow);
+        for (const link of linkPullRequests(this.state, pullRequests ?? [])) this.log(`linked ${link}`);
         for (const trigger of triggers) {
           const disposition = intake(this.state, trigger, this.policy);
           if (!disposition) continue;
@@ -141,8 +144,8 @@ export class Runtime {
 
     let result: TurnResult;
     try {
-      const dir = await this.prepare(ticket);
-      result = await this.executor.run({ ticket, inputs, dir, signal });
+      const { dir, base } = await this.prepare(ticket);
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base) });
     } catch (error) {
       result = { reports: [], finalText: '', error: message(error) };
     }
@@ -164,26 +167,69 @@ export class Runtime {
     await this.flush();
   }
 
-  /** Make the ticket's directory, running the prepare command the first time. */
-  private async prepare(ticket: Ticket): Promise<string> {
+  /**
+   * Make the ticket's directory the first time. With a GitHub checkout
+   * configured, it is a git worktree on the ticket's own branch; a configured
+   * prepare command replaces that.
+   */
+  private async prepare(ticket: Ticket): Promise<{ dir: string; base?: string }> {
     const root = join(this.config.stateDir, 'work');
     const dir = join(root, ticket.name);
-    if (existsSync(dir)) return dir;
-    mkdirSync(root, { recursive: true });
     const command = this.config.executor.prepare;
+    const checkout = this.config.sources.github?.checkout;
+    const base = !command && checkout ? await this.defaultBranch(checkout) : undefined;
+    if (existsSync(dir)) return { dir, base };
+    mkdirSync(root, { recursive: true });
+
     if (command) {
-      const env = { ...process.env, BATMAN_DIR: dir, BATMAN_NAME: ticket.name, BATMAN_TICKET: ticket.id };
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn('sh', ['-c', command], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000 });
-        let output = '';
-        child.stdout.on('data', (chunk) => (output += chunk));
-        child.stderr.on('data', (chunk) => (output += chunk));
-        child.on('error', reject);
-        child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`the prepare command failed: ${output.trim().slice(-500)}`))));
-      });
+      const env = { ...process.env, BATMAN_DIR: dir, BATMAN_NAME: ticket.name, BATMAN_TICKET: ticket.id, BATMAN_BRANCH: ticket.branch };
+      try {
+        await run('sh', ['-c', command], { cwd: root, env, timeoutMs: 10 * 60 * 1000 });
+      } catch (error) {
+        throw new Error(`the prepare command failed: ${error instanceof ProcessError ? error.detail : message(error)}`);
+      }
+    } else if (checkout && base) {
+      const git = (...args: string[]) => run('git', ['-C', checkout, ...args], { timeoutMs: 10 * 60 * 1000 });
+      // A directory removed by hand leaves its worktree registered; forget it so the branch can be checked out again.
+      await git('worktree', 'prune');
+      const exists = await git('rev-parse', '--verify', '--quiet', `refs/heads/${ticket.branch}`).then(() => true, () => false);
+      await (exists ? git('worktree', 'add', dir, ticket.branch) : git('worktree', 'add', '-b', ticket.branch, dir, `origin/${base}`));
     }
     mkdirSync(dir, { recursive: true });
-    return dir;
+    return { dir, base };
+  }
+
+  private bases = new Map<string, Promise<string>>();
+
+  /** Fetch the checkout, then read its default branch, such as main. Once per checkout per process. */
+  private defaultBranch(checkout: string): Promise<string> {
+    let base = this.bases.get(checkout);
+    if (!base) {
+      base = (async () => {
+        await run('git', ['-C', checkout, 'fetch', 'origin'], { timeoutMs: 10 * 60 * 1000 });
+        const ref = await run('git', ['-C', checkout, 'rev-parse', '--abbrev-ref', 'origin/HEAD']).catch(() => {
+          throw new Error(`cannot tell the default branch of ${checkout}; run: git -C ${checkout} remote set-head origin --auto`);
+        });
+        return ref.trim().replace(/^origin\//, '');
+      })();
+      base.catch(() => this.bases.delete(checkout));
+      this.bases.set(checkout, base);
+    }
+    return base;
+  }
+
+  /** What the worker needs to know about where its work goes. */
+  private facts(ticket: Ticket, base?: string): string[] {
+    const repo = this.config.sources.github?.repo;
+    const facts = [`Your branch: ${ticket.branch}. Commit and push only to it; a pull request from it is linked to this ticket.`];
+    if (repo) {
+      facts.push(`Repository: ${repo}. Open pull requests against ${base ?? 'its default branch'}.`);
+      // Under a shared account this is the only way to tell the agent's words from a person's.
+      facts.push(`End every pull request body, comment and review you write on GitHub with ${MARKER} on its own line, so batman does not read your words as a person's.`);
+    }
+    const prs = ticket.prs.map((pr) => `#${pr.number} (${pr.state}) ${pr.url}`);
+    if (prs.length) facts.push(`Pull requests for this ticket: ${prs.join(', ')}`);
+    return facts;
   }
 
   /** Write queued messages to their threads. A failed write stays queued for the next pass. */
