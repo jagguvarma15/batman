@@ -2,7 +2,7 @@
 // runtime persists the state after calling these.
 
 import { gate, isAllowed, type Policy } from './gate.ts';
-import type { Disposition, EndReason, Input, Report, State, Ticket, Trigger } from './model.ts';
+import { openPullRequests, origin, type Disposition, type EndReason, type Input, type PullRequest, type Report, type State, type Ticket, type Trigger } from './model.ts';
 
 const STOP = /^(please\s+)?(stop|cancel|abort)(\s+(it|this|that|work|working|please))*[.!]?$/i;
 
@@ -56,7 +56,7 @@ function end(ticket: Ticket, reason: EndReason, now: string): void {
 }
 
 export function ticketsOn(state: State, thread: string): Ticket[] {
-  return Object.values(state.tickets).filter((ticket) => ticket.thread === thread);
+  return Object.values(state.tickets).filter((ticket) => ticket.threads.includes(thread));
 }
 
 /** Open tickets that have something to deliver and no turn running. */
@@ -73,6 +73,7 @@ export function pending(state: State): Ticket[] {
 export function intake(state: State, trigger: Trigger, policy: Policy, now = clock()): Disposition | null {
   if (state.triggers[trigger.id]) return null;
   state.triggers[trigger.id] = trigger;
+  if (trigger.event) return event(state, trigger, now);
 
   const verdict = gate(trigger, policy);
   if (!verdict.admitted) return record(state, trigger, 'ignore', verdict.reason, now);
@@ -117,7 +118,9 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
     name: [id.toLowerCase(), slug(text)].filter(Boolean).join('-'),
     title: (text.split('\n')[0] ?? '').slice(0, 80),
     source: trigger.source,
-    thread: trigger.thread,
+    threads: [trigger.thread],
+    branch: '',
+    prs: [],
     mandate: {
       policyVersion: policy.version,
       strength: 'explicit',
@@ -132,11 +135,72 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
     running: false,
     createdAt: now,
   };
+  ticket.branch = `batman/${ticket.name}`;
   state.tickets[id] = ticket;
   addInput(state, ticket, 'request', trigger.actor.id, text, now, trigger.id);
   // Confirm once; after this the agent stays quiet until a person can use a result.
-  say(state, ticket, `On it. Tracking this as ${id}.`, now);
+  say(state, origin(ticket), `On it. Tracking this as ${id}.`, now);
   return record(state, trigger, 'accept', verdict.reason, now, [id]);
+}
+
+/**
+ * A pull request's CI result, merge or close. These skip the gate because they
+ * grant nothing: they reach only tickets already following the pull request,
+ * and never resume ended work.
+ */
+function event(state: State, trigger: Trigger, now: string): Disposition {
+  const following = ticketsOn(state, trigger.thread).filter((ticket) => ticket.end?.reason !== 'stopped');
+  const kind = trigger.event?.kind;
+
+  if (kind === 'ci') {
+    const open = following.filter((ticket) => ticket.state === 'open');
+    if (open.length === 0) return record(state, trigger, 'ignore', 'no open work follows this pull request', now);
+    for (const ticket of open) addInput(state, ticket, 'followup', 'ci', trigger.text, now, trigger.id);
+    return record(state, trigger, 'event', trigger.text, now, open.map((ticket) => ticket.id));
+  }
+
+  const affected: Ticket[] = [];
+  for (const ticket of following) {
+    const pr = ticket.prs.find((candidate) => candidate.thread === trigger.thread);
+    if (!pr || pr.state !== 'open' || (kind !== 'merged' && kind !== 'closed')) continue;
+    pr.state = kind;
+    affected.push(ticket);
+    settle(state, ticket, now);
+  }
+  if (affected.length === 0) return record(state, trigger, 'ignore', 'no work follows this pull request', now);
+  return record(state, trigger, 'event', `pull request ${kind}`, now, affected.map((ticket) => ticket.id));
+}
+
+/** Once none of a ticket's pull requests is open, the ticket ends with the outcome. */
+function settle(state: State, ticket: Ticket, now: string): void {
+  if (ticket.prs.length === 0 || openPullRequests(ticket).length > 0 || ticket.end?.reason === 'stopped') return;
+  const reason = ticket.prs.some((pr) => pr.state === 'merged') ? 'merged' : 'closed';
+  end(ticket, reason, now);
+  // GitHub already shows the outcome; a conversation elsewhere hears it once.
+  if (ticket.source !== 'github') say(state, origin(ticket), `${ticket.id} ${reason}: ${ticket.prs.at(-1)?.url}`, now);
+}
+
+/**
+ * Link pull requests to tickets by branch. The worker's word is not needed and
+ * not trusted: only a pull request from a ticket's own branch belongs to it.
+ * Returns what was linked, for the log.
+ */
+export function linkPullRequests(state: State, found: Array<PullRequest & { branch: string }>, now = clock()): string[] {
+  const linked: string[] = [];
+  for (const { branch, ...pr } of found) {
+    const ticket = Object.values(state.tickets).find((candidate) => candidate.branch === branch && candidate.end?.reason !== 'stopped');
+    if (!ticket || ticket.prs.some((known) => known.thread === pr.thread)) continue;
+    ticket.prs.push(pr);
+    if (!ticket.threads.includes(pr.thread)) ticket.threads.push(pr.thread);
+    // A pull request opened after the work was reported done brings it back for review.
+    if (pr.state === 'open' && ticket.state === 'ended') {
+      ticket.state = 'open';
+      delete ticket.end;
+    }
+    settle(state, ticket, now);
+    linked.push(`${ticket.id} <- ${pr.thread}`);
+  }
+  return linked;
 }
 
 /**
@@ -155,17 +219,18 @@ export function applyReport(state: State, ticketId: string, report: Report, now 
     case 'progress':
       return;
     case 'waiting':
-      if (report.question) say(state, ticket, `${ticket.id} needs an answer: ${report.question}`, now);
+      if (report.question) say(state, origin(ticket), `${ticket.id} needs an answer: ${report.question}`, now);
       return;
     case 'ready':
-      say(state, ticket, `${ticket.id} is ready: ${report.summary}${link}`, now);
-      if (!unread) end(ticket, 'completed', now);
+      say(state, origin(ticket), `${ticket.id} is ready: ${report.summary}${link}`, now);
+      // With a pull request open, the work is done when a person merges or closes it.
+      if (!unread && openPullRequests(ticket).length === 0) end(ticket, 'completed', now);
       return;
     case 'blocked':
-      say(state, ticket, `${ticket.id} is blocked: ${report.summary}${report.question ? `\n${report.question}` : ''}${link}`, now);
+      say(state, origin(ticket), `${ticket.id} is blocked: ${report.summary}${report.question ? `\n${report.question}` : ''}${link}`, now);
       return;
     case 'failed':
-      say(state, ticket, `${ticket.id} failed: ${report.summary}`, now);
+      say(state, origin(ticket), `${ticket.id} failed: ${report.summary}`, now);
       return;
     case 'dropped':
       if (!unread) end(ticket, 'dropped', now);
@@ -178,7 +243,7 @@ export function stopTicket(state: State, ticketId: string, now = clock()): boole
   const ticket = state.tickets[ticketId];
   if (!ticket || ticket.end?.reason === 'stopped') return false;
   end(ticket, 'stopped', now);
-  say(state, ticket, `Stopped ${ticket.id}.`, now);
+  say(state, origin(ticket), `Stopped ${ticket.id}.`, now);
   return true;
 }
 
