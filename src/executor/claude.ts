@@ -8,6 +8,7 @@ import { turnPrompt, type Executor, type Turn, type TurnResult } from './executo
 export interface ClaudeOptions {
   model: string;
   allowedTools: string[];
+  disallowedTools: string[];
 }
 
 const REPORT_TOOL = 'mcp__batman__report';
@@ -24,6 +25,41 @@ export class ClaudeExecutor implements Executor {
   constructor(options: ClaudeOptions) {
     this.options = options;
     this.instructions = readFileSync(join(import.meta.dirname, '../../prompts/worker.md'), 'utf8');
+  }
+
+  /**
+   * One tiny real request. Only a request catches an expired login: the
+   * stored credentials look fine until the API refuses them.
+   */
+  async check(): Promise<string> {
+    const fix = 'Log Claude Code in with: claude auth login (or set ANTHROPIC_API_KEY).';
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), 60_000);
+    try {
+      const stream = query({
+        prompt: 'Reply with OK.',
+        options: {
+          model: this.options.model,
+          tools: [],
+          maxTurns: 1,
+          settingSources: [],
+          persistSession: false,
+          permissionMode: 'dontAsk',
+          abortController,
+        },
+      });
+      for await (const message of stream) {
+        if (message.type !== 'result') continue;
+        if (message.subtype === 'success' && !message.is_error) return this.options.model;
+        throw new Error(message.subtype === 'success' ? message.result : `the request ended with ${message.subtype}`);
+      }
+      throw new Error('the request ended without a result');
+    } catch (error) {
+      const reason = abortController.signal.aborted ? 'no answer within a minute' : error instanceof Error ? error.message : String(error);
+      throw new Error(`${reason}. ${fix}`);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async run(turn: Turn): Promise<TurnResult> {
@@ -61,6 +97,7 @@ export class ClaudeExecutor implements Executor {
         systemPrompt: { type: 'preset', preset: 'claude_code', append: this.instructions },
         mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report] }) },
         allowedTools: [...this.options.allowedTools, REPORT_TOOL],
+        disallowedTools: this.options.disallowedTools,
         // Nobody is at a keyboard: a tool that is not on the list is denied, never asked about.
         permissionMode: 'dontAsk',
         // The operator's and the repository's own Claude settings do not configure workers.
