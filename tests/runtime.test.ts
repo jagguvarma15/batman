@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,8 @@ import type { Config } from '../src/config.ts';
 import type { Report } from '../src/core/model.ts';
 import { turnPrompt, type Executor, type Turn, type TurnResult } from '../src/executor/executor.ts';
 import { requestStop, Runtime, statePath } from '../src/runtime.ts';
-import { GitHubSource, MARKER, toTrigger, type GitHubItem } from '../src/sources/github.ts';
+import { GitHubSource, MARKER, pullRequestTriggers, toTrigger, type GitHubItem, type PullRequestView } from '../src/sources/github.ts';
+import { run } from '../src/process.ts';
 import { LocalSource } from '../src/sources/local.ts';
 import { loadState } from '../src/store.ts';
 
@@ -18,7 +19,7 @@ function setup(prepare?: string) {
     stateDir,
     concurrency: 2,
     pollSeconds: 1,
-    executor: { model: 'none', allowedTools: [], prepare },
+    executor: { model: 'none', allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },
   };
   const local = new LocalSource(stateDir);
@@ -163,29 +164,142 @@ test('GitHub items become triggers; own, old and bot messages are handled before
   assert.equal(toTrigger(comment({ created_at: '2025-12-31T00:00:00Z' }), options, since), null, 'an old comment that was edited');
   assert.equal(toTrigger(comment({ user: { login: 'dependabot[bot]', type: 'Bot' } }), options, since)?.actor.bot, true);
 
+  const lineComment = toTrigger(comment({ issue_url: undefined, pull_request_url: 'https://api.github.test/repos/acme/app/pulls/20', id: 5 }), options, since)!;
+  assert.deepEqual([lineComment.id, lineComment.thread], ['github:review-comment:5', 'acme/app#20']);
+
   const issue = toTrigger({ ...comment({ issue_url: undefined, id: 99 }), number: 15, title: 'Login is flaky' }, options, since)!;
   assert.equal(issue.id, 'github:issue:99');
   assert.equal(issue.thread, 'acme/app#15');
   assert.match(issue.text, /^Login is flaky\n\nHey @batman/);
 });
 
-test('the GitHub source starts from now, then reads issues and comments through gh and replies with its marker', async () => {
+test('the GitHub source starts from now, then reads issues, comments and followed pull requests through gh', async () => {
   const calls: Array<{ args: string[]; stdin?: string }> = [];
   const source = new GitHubSource(options, 30, async (args, stdin) => {
     calls.push({ args, stdin });
-    if (args[0] !== 'api') return '';
-    return JSON.stringify(args.at(-1)!.includes('/comments') ? [[comment({ updated_at: '2026-01-03T00:00:00Z' })]] : [[]]);
+    if (args[0] === 'api') {
+      return JSON.stringify(args.at(-1)!.includes('/issues/comments') ? [[comment({ updated_at: '2026-01-03T00:00:00Z' })]] : [[]]);
+    }
+    if (args[1] === 'list') {
+      return JSON.stringify([
+        { number: 20, headRefName: 'batman/t1-fix', state: 'OPEN', url: 'https://github.test/acme/app/pull/20' },
+        { number: 21, headRefName: 'someone-else', state: 'OPEN', url: 'https://github.test/acme/app/pull/21' },
+      ]);
+    }
+    if (args[1] === 'view') return JSON.stringify(view({ number: Number(args[2]) }));
+    return '';
   });
-  const first = await source.poll(undefined);
+  const first = await source.poll(undefined, []);
   assert.equal(first.triggers.length, 0);
   assert.equal(calls.length, 0, 'history is not replayed on first start');
 
-  const next = await source.poll('2026-01-01T00:00:00Z');
-  assert.equal(next.triggers.length, 1);
+  const next = await source.poll('2026-01-01T00:00:00Z', ['acme/app#20', 'other/repo#5', 'local/x']);
   assert.equal(next.cursor, '2026-01-03T00:00:00Z');
-  assert.match(calls[0]!.args.at(-1)!, /^repos\/acme\/app\/issues\?state=all&since=2026-01-01T00%3A00%3A00Z/);
+  assert.deepEqual(next.pullRequests, [
+    { number: 20, branch: 'batman/t1-fix', thread: 'acme/app#20', state: 'open', url: 'https://github.test/acme/app/pull/20' },
+  ]);
+  assert.deepEqual(next.triggers.map((trigger) => trigger.id).sort(), ['github:ci:20:abcdef1234:success', 'github:comment:7']);
+  assert.ok(calls.some((call) => call.args.at(-1)!.startsWith('repos/acme/app/pulls/comments?since=')));
+  assert.deepEqual(calls.filter((call) => call.args[1] === 'view').map((call) => call.args[2]), ['20'], 'only followed pull requests of this repository');
 
   await source.reply('acme/app#12', 'T1 is ready: done');
   assert.deepEqual(calls.at(-1)!.args, ['issue', 'comment', '12', '--repo', 'acme/app', '--body-file', '-']);
   assert.equal(calls.at(-1)!.stdin, `T1 is ready: done\n\n${MARKER}`);
+});
+
+function view(over: Partial<PullRequestView> = {}): PullRequestView {
+  return {
+    number: 20,
+    url: 'https://github.test/acme/app/pull/20',
+    state: 'OPEN',
+    headRefOid: 'abcdef1234',
+    mergedAt: null,
+    closedAt: null,
+    statusCheckRollup: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    reviews: [],
+    ...over,
+  };
+}
+
+test('a pull request becomes CI, review and merge triggers, each derived from what happened', () => {
+  const ids = (v: PullRequestView) => pullRequestTriggers(v, options).map((trigger) => trigger.id);
+  const pendingCheck = { __typename: 'StatusContext' as const, context: 'deploy', state: 'PENDING' };
+  assert.deepEqual(ids(view({ statusCheckRollup: [] })), [], 'no checks, no CI result');
+  assert.deepEqual(ids(view({ statusCheckRollup: [...view().statusCheckRollup, pendingCheck] })), [], 'CI fires only when every check is done');
+
+  const failed = pullRequestTriggers(
+    view({
+      statusCheckRollup: [
+        { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+        { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' },
+        { __typename: 'StatusContext', context: 'deploy', state: 'ERROR' },
+      ],
+    }),
+    options,
+  );
+  assert.equal(failed[0]!.id, 'github:ci:20:abcdef1234:failure');
+  assert.deepEqual(failed[0]!.event, { kind: 'ci', conclusion: 'failure', sha: 'abcdef1234' });
+  assert.match(failed[0]!.text, /^CI failed on abcdef1: test, deploy\./);
+  assert.equal(failed[0]!.actor.bot, true);
+
+  const reviews = pullRequestTriggers(
+    view({
+      statusCheckRollup: [],
+      reviews: [
+        { id: 'R1', author: { login: 'alice' }, body: 'Please rename the helper.', state: 'CHANGES_REQUESTED', submittedAt: '2026-01-02T00:00:00Z' },
+        { id: 'R2', author: { login: 'alice' }, body: '', state: 'COMMENTED', submittedAt: '2026-01-02T00:00:00Z' },
+        { id: 'R3', author: { login: 'alice' }, body: '', state: 'APPROVED', submittedAt: '2026-01-02T00:00:00Z' },
+      ],
+    }),
+    options,
+  );
+  assert.deepEqual(reviews.map((trigger) => [trigger.id, trigger.actor.id, trigger.text, trigger.event]), [
+    ['github:review:R1', 'alice', 'Review (changes requested): Please rename the helper.', undefined],
+    ['github:review:R3', 'alice', 'Review (approved):', undefined],
+  ]);
+
+  const merged = pullRequestTriggers(view({ state: 'MERGED', mergedAt: '2026-01-04T00:00:00Z', statusCheckRollup: [] }), options);
+  assert.deepEqual(merged.map((trigger) => [trigger.id, trigger.event]), [['github:merged:20:2026-01-04T00:00:00Z', { kind: 'merged' }]]);
+});
+
+test('with a checkout configured, each ticket works in a git worktree on its own branch', async () => {
+  const { config, local, stateDir } = setup();
+  const git = (...args: string[]) => run('git', args, { env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+  const origin = join(stateDir, 'origin.git');
+  const seed = join(stateDir, 'seed');
+  const checkout = join(stateDir, 'checkout');
+  await git('init', '--bare', '--initial-branch=trunk', origin);
+  await git('clone', origin, seed);
+  writeFileSync(join(seed, 'README'), 'hello');
+  await git('-C', seed, 'add', '.');
+  await git('-C', seed, 'commit', '-m', 'first');
+  await git('-C', seed, 'push', 'origin', 'HEAD:trunk');
+  await git('clone', origin, checkout);
+  config.sources.github = { repo: 'acme/app', mention: '@batman', allow: [], checkout };
+
+  const seen: string[] = [];
+  const executor = new Scripted(
+    async (turn) => {
+      seen.push((await run('git', ['-C', turn.dir, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim());
+      seen.push(readFileSync(join(turn.dir, 'README'), 'utf8'));
+      seen.push(turn.facts.join('\n'));
+      return { sessionId: 's1', reports: [report('waiting')] };
+    },
+    async (turn) => {
+      seen.push((await run('git', ['-C', turn.dir, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim());
+      return { reports: [report('dropped')] };
+    },
+  );
+  const thread = local.ask('fix the readme', 'alice');
+  await new Runtime({ config, sources: [local], executor }).once();
+  assert.equal(seen[0], 'batman/t1-fix-the-readme');
+  assert.equal(seen[1], 'hello');
+  assert.match(seen[2]!, /Your branch: batman\/t1-fix-the-readme\./);
+  assert.match(seen[2]!, /Open pull requests against trunk\./);
+
+  // The directory was removed by hand: the branch, and its commits, come back.
+  rmSync(join(stateDir, 'work', 't1-fix-the-readme'), { recursive: true });
+  local.ask('again', 'alice', thread);
+  await new Runtime({ config, sources: [local], executor }).once();
+  assert.equal(seen[3], 'batman/t1-fix-the-readme');
 });
