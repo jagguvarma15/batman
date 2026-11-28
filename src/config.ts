@@ -16,6 +16,18 @@ const schema = z.object({
       prepare: z.string().optional(),
       /** The only tools a worker may use; anything else is denied without asking. */
       allowedTools: z.array(z.string()).default(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']),
+      /** Denied even when allowedTools would allow them. A guard against mistakes, not a sandbox. */
+      disallowedTools: z
+        .array(z.string())
+        .default([
+          'Bash(gh pr merge*)',
+          'Bash(git push --force*)',
+          'Bash(git push -f*)',
+          'Bash(git push origin main*)',
+          'Bash(git push origin master*)',
+          'Bash(git push origin HEAD:main*)',
+          'Bash(git push origin HEAD:master*)',
+        ]),
     })
     .prefault({}),
   sources: z
@@ -29,6 +41,8 @@ const schema = z.object({
           mention: z.string().min(2),
           /** GitHub logins that may ask for work. */
           allow: z.array(z.string()),
+          /** A local clone of the repository. Each ticket then works in its own git worktree on its own branch. */
+          checkout: z.string().optional(),
         })
         .optional(),
     })
@@ -44,7 +58,13 @@ export function loadConfig(path = CONFIG_FILE): Config {
   const raw = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const config = schema.parse(raw);
   // Relative to the config file, so the CLI works from any directory with --config.
-  return { ...config, stateDir: resolve(file, '..', config.stateDir) };
+  const here = (path: string) => resolve(file, '..', path);
+  const github = config.sources.github;
+  return {
+    ...config,
+    stateDir: here(config.stateDir),
+    sources: { ...config.sources, github: github && { ...github, checkout: github.checkout && here(github.checkout) } },
+  };
 }
 
 export function exampleConfig(): string {
@@ -53,10 +73,10 @@ export function exampleConfig(): string {
       stateDir: '.batman',
       concurrency: 2,
       pollSeconds: 30,
-      executor: { model: 'claude-opus-5-5', prepare: 'git clone --depth 1 https://github.com/OWNER/REPO.git "$BATMAN_DIR"' },
+      executor: { model: 'claude-opus-5-5' },
       sources: {
         local: { allow: [userInfo().username] },
-        github: { repo: 'OWNER/REPO', mention: '@batman', allow: ['your-github-login'] },
+        github: { repo: 'OWNER/REPO', mention: '@batman', allow: ['your-github-login'], checkout: '../path/to/a/clone' },
       },
     },
     null,
