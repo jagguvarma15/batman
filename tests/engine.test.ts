@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyReport, intake, pending, recover, requestText, stopTicket } from '../src/core/engine.ts';
+import { applyReport, intake, linkPullRequests, pending, recover, requestText, stopTicket } from '../src/core/engine.ts';
 import { gate, makePolicy } from '../src/core/gate.ts';
-import { emptyState, stage, type Report, type State, type Trigger } from '../src/core/model.ts';
+import { emptyState, stage, type PullRequest, type Report, type State, type Trigger } from '../src/core/model.ts';
+import { migrate } from '../src/store.ts';
 
 const policy = makePolicy({ chat: ['Alice'] });
 let n = 0;
@@ -173,4 +174,99 @@ test('requestText removes the mentions that addressed the message', () => {
   assert.equal(requestText('@batman, fix it'), 'fix it');
   assert.equal(requestText('@batman @dependabot[bot]: fix it'), 'fix it');
   assert.equal(requestText('email me at a@b.c'), 'email me at a@b.c');
+});
+
+const pr = (over: Partial<PullRequest & { branch: string }> = {}) => ({
+  number: 20,
+  thread: 'acme/app#20',
+  state: 'open' as const,
+  url: 'https://github.test/acme/app/pull/20',
+  branch: 'batman/t1-fix-the-flaky-login-test',
+  ...over,
+});
+
+const ci = (conclusion: 'success' | 'failure', sha = 'abc'): Trigger =>
+  trigger({ id: `ci:${sha}:${conclusion}`, thread: 'acme/app#20', actor: { id: 'github', bot: true }, addressed: null, text: `CI ${conclusion}`, event: { kind: 'ci', conclusion, sha } });
+
+const closing = (kind: 'merged' | 'closed'): Trigger =>
+  trigger({ id: `${kind}:20`, thread: 'acme/app#20', actor: { id: 'github', bot: true }, addressed: null, text: kind, event: { kind } });
+
+/** An accepted ticket with its first turn taken and its pull request linked. */
+function withPullRequest(): State {
+  const state = emptyState();
+  intake(state, trigger(), policy);
+  deliver(state, 'T1');
+  linkPullRequests(state, [pr()]);
+  state.outbox.length = 0;
+  return state;
+}
+
+test('a pull request is linked to the ticket whose branch it came from, and to no other', () => {
+  const state = emptyState();
+  intake(state, trigger(), policy);
+  assert.equal(state.tickets.T1!.branch, 'batman/t1-fix-the-flaky-login-test');
+  assert.deepEqual(linkPullRequests(state, [pr({ number: 21, thread: 'acme/app#21', branch: 'batman/t9-other' }), pr()]), ['T1 <- acme/app#20']);
+  assert.deepEqual(linkPullRequests(state, [pr()]), [], 'linking is idempotent');
+  assert.deepEqual(state.tickets.T1!.threads, ['room-1', 'acme/app#20']);
+  stopTicket(state, 'T1');
+  assert.deepEqual(linkPullRequests(state, [pr({ number: 22, thread: 'acme/app#22' })]), [], 'stopped work takes no new pull request');
+});
+
+test('ready with a pull request open waits for review; the merge ends the work', () => {
+  const state = withPullRequest();
+  applyReport(state, 'T1', report('ready', { summary: 'Fixed.', url: 'https://github.test/acme/app/pull/20' }));
+  assert.equal(state.tickets.T1!.state, 'open');
+  assert.equal(stage(state.tickets.T1!), 'review');
+
+  assert.equal(intake(state, closing('merged'), policy)?.kind, 'event');
+  assert.equal(state.tickets.T1!.end?.reason, 'merged');
+  assert.deepEqual(said(state), ['T1 is ready: Fixed.\nhttps://github.test/acme/app/pull/20', 'T1 merged: https://github.test/acme/app/pull/20'], 'a chat origin hears the outcome once');
+});
+
+test('on GitHub the merge is silent, since GitHub already shows it', () => {
+  const state = emptyState();
+  intake(state, trigger({ source: 'github', thread: 'acme/app#12' }), makePolicy({ github: ['alice'] }));
+  deliver(state, 'T1');
+  linkPullRequests(state, [pr()]);
+  state.outbox.length = 0;
+  intake(state, closing('closed'), policy);
+  assert.equal(state.tickets.T1!.end?.reason, 'closed');
+  assert.equal(state.outbox.length, 0);
+});
+
+test('CI results wake the work following the pull request, once each, without granting anything', () => {
+  const state = withPullRequest();
+  assert.equal(intake(state, ci('failure'), policy)?.kind, 'event', 'CI needs no allowed sender');
+  assert.equal(intake(state, ci('failure'), policy), null, 'the same result twice wakes it once');
+  assert.deepEqual(pending(state)[0]!.inputs.filter((input) => !input.delivered).map((input) => input.text), ['CI failure']);
+
+  const other = trigger({ id: 'ci:elsewhere', thread: 'acme/app#99', actor: { id: 'github', bot: true }, addressed: null, event: { kind: 'ci', conclusion: 'failure', sha: 'x' } });
+  assert.equal(intake(state, other, policy)?.kind, 'ignore', 'CI on a pull request no ticket follows');
+
+  deliver(state, 'T1');
+  intake(state, closing('merged'), policy);
+  assert.equal(intake(state, ci('success', 'def'), policy)?.kind, 'ignore', 'CI never resumes ended work');
+});
+
+test('review comments reach the work only from allowed people', () => {
+  const state = withPullRequest();
+  const review = (actor: string) => trigger({ thread: 'acme/app#20', addressed: null, actor: { id: actor, bot: false }, text: 'Please rename the helper.' });
+  assert.equal(intake(state, review('mallory'), policy)?.kind, 'ignore');
+  assert.equal(intake(state, review('alice'), policy)?.kind, 'followup');
+});
+
+test('a state file from version 1 loads', () => {
+  const v1 = {
+    version: 1,
+    seq: 3,
+    cursors: {},
+    triggers: {},
+    dispositions: [],
+    outbox: [],
+    tickets: { T1: { id: 'T1', name: 't1-fix', thread: 'room-1', inputs: [], reports: [], state: 'open', running: false } },
+  };
+  const state = migrate(v1);
+  assert.equal(state.version, 2);
+  assert.deepEqual([state.tickets.T1!.threads, state.tickets.T1!.branch, state.tickets.T1!.prs], [['room-1'], 'batman/t1-fix', []]);
+  assert.throws(() => migrate({ version: 9, tickets: {} }), /newer batman/);
 });
