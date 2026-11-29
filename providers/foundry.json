@@ -1,0 +1,15 @@
+{
+  "title": "Claude on Microsoft Foundry",
+  "dialect": "native",
+  "requires": [
+    "ANTHROPIC_FOUNDRY_RESOURCE"
+  ],
+  "optional": [
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_BASE_URL"
+  ],
+  "env": {
+    "CLAUDE_CODE_USE_FOUNDRY": "1"
+  },
+  "docs": "https://code.claude.com/docs/en/microsoft-foundry"
+}

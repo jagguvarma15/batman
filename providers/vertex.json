@@ -1,0 +1,15 @@
+{
+  "title": "Claude on Google Cloud Vertex AI",
+  "dialect": "native",
+  "requires": [
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "CLOUD_ML_REGION"
+  ],
+  "optional": [
+    "ANTHROPIC_VERTEX_BASE_URL"
+  ],
+  "env": {
+    "CLAUDE_CODE_USE_VERTEX": "1"
+  },
+  "docs": "https://code.claude.com/docs/en/google-vertex-ai"
+}
