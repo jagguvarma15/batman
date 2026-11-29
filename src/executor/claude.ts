@@ -3,67 +3,167 @@ import { join } from 'node:path';
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import type { Report } from '../core/model.ts';
-import { turnPrompt, type Executor, type Turn, type TurnResult } from './executor.ts';
+import { describe, upstreamOf, workerEnv, type Route } from '../providers.ts';
+import { Router, type Failure } from '../router/server.ts';
+import { turnPrompt, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
+import { Cooldowns, runWithFailover, type Attempt } from './failover.ts';
 
 export interface ClaudeOptions {
-  model: string;
+  /** The model providers to use, in order of preference. */
+  routes: Route[];
+  /** Every variable that holds a provider key. None reaches a worker. */
+  secrets: string[];
   allowedTools: string[];
   disallowedTools: string[];
+  cooldownSeconds: number;
+  env?: Record<string, string | undefined>;
+  log?: (line: string) => void;
 }
 
 const REPORT_TOOL = 'mcp__batman__report';
+const READY_TOOL = 'mcp__batman__ready';
+
+/** What Claude Code says when its own provider, rather than the work, is the problem. */
+const NATIVE_FAILURE =
+  /Failed to authenticate|OAuth|Invalid API key|not logged in|\/login|credit balance|quota|rate limit|overloaded|API Error: (401|403|429|5\d\d)|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|fetch failed|credentials/i;
+
+/** How a worker reaches one provider for one turn. */
+interface Line {
+  env: Record<string, string | undefined>;
+  failure(): Failure | undefined;
+  onFatal(listener: () => void): void;
+  close(): void;
+}
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * One Claude Agent SDK session per Ticket, resumed across turns. The worker
  * tells the host where the work stands through the `report` tool; the host,
  * not the worker, decides what reaches the person who asked.
+ *
+ * The model behind the session is whichever configured provider can serve the
+ * turn. Providers other than Claude Code's own are reached through the model
+ * router, so their keys never enter the worker's environment.
  */
 export class ClaudeExecutor implements Executor {
   private options: ClaudeOptions;
   private instructions: string;
+  private router = new Router();
+  private cooldowns: Cooldowns;
 
   constructor(options: ClaudeOptions) {
     this.options = options;
+    this.cooldowns = new Cooldowns(options.cooldownSeconds);
     this.instructions = readFileSync(join(import.meta.dirname, '../../prompts/worker.md'), 'utf8');
   }
 
+  async close(): Promise<void> {
+    await this.router.close();
+  }
+
+  private async open(route: Route): Promise<Line> {
+    const env = this.options.env ?? process.env;
+    if (route.dialect === 'native') {
+      return { env: workerEnv(route, env, this.options.secrets), failure: () => undefined, onFatal: () => {}, close: () => {} };
+    }
+    const grant = await this.router.grant(upstreamOf(route));
+    return { env: workerEnv(route, env, this.options.secrets, grant), failure: grant.failure, onFatal: grant.onFatal, close: grant.revoke };
+  }
+
+  /** What to tell a person whose provider did not work. */
+  private fix(route: Route, failure?: Failure): string {
+    if (route.name === 'claude') return 'Log Claude Code in with: claude auth login (or set ANTHROPIC_API_KEY).';
+    if (failure?.kind === 'unreachable') return route.serve ? `Start it with: sh ${route.serve}` : 'Check the address and that the server is running.';
+    if (failure?.kind === 'auth') return `Check ${route.keyEnv ?? 'its credentials'} in .env.`;
+    if (failure?.kind === 'rejected') return `Check that the model name is one it serves${route.docs ? `: ${route.docs}` : '.'}`;
+    return route.docs ? `See ${route.docs}` : '';
+  }
+
+  probes(): Probe[] {
+    return this.options.routes.map((route) => ({ name: `Model (${route.name})`, run: () => this.probe(route) }));
+  }
+
   /**
-   * One tiny real request. Only a request catches an expired login: the
-   * stored credentials look fine until the API refuses them.
+   * Prove a provider can do the job: one real request in which the model must
+   * call a tool. Only a request catches an expired login, and a model that
+   * cannot call tools cannot work a ticket.
    */
-  async check(): Promise<string> {
-    const fix = 'Log Claude Code in with: claude auth login (or set ANTHROPIC_API_KEY).';
+  private async probe(route: Route): Promise<string> {
+    try {
+      const detail = await this.ready(route);
+      this.cooldowns.clear(route.name);
+      return detail;
+    } catch (error) {
+      // A provider that failed its check is passed over at the start, not waited on by the first ticket.
+      this.cooldowns.rest(route.name);
+      throw error;
+    }
+  }
+
+  private async ready(route: Route): Promise<string> {
+    if (route.missing.length) throw new Error(`not set: ${route.missing.join(', ')}. Put keys in .env; .env.example lists them.`);
+    let called = false;
+    const ready = tool('ready', 'Confirm that you can call tools.', { ok: z.boolean().describe('Always true.') }, async () => {
+      called = true;
+      return { content: [{ type: 'text', text: 'Ready.' }] };
+    });
+    const line = await this.open(route);
     const abortController = new AbortController();
-    const timer = setTimeout(() => abortController.abort(), 60_000);
+    line.onFatal(() => abortController.abort());
+    // A local model may first have to be loaded into memory.
+    const timer = setTimeout(() => abortController.abort(), 180_000);
+    let error: string | undefined;
     try {
       const stream = query({
-        prompt: 'Reply with OK.',
+        prompt: 'Call the ready tool with ok set to true. Then reply with the single word: ready.',
         options: {
-          model: this.options.model,
+          model: route.model,
           tools: [],
-          maxTurns: 1,
+          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [ready] }) },
+          allowedTools: [READY_TOOL],
+          maxTurns: 3,
           settingSources: [],
           persistSession: false,
           permissionMode: 'dontAsk',
+          env: line.env,
           abortController,
         },
       });
       for await (const message of stream) {
         if (message.type !== 'result') continue;
-        if (message.subtype === 'success' && !message.is_error) return this.options.model;
-        throw new Error(message.subtype === 'success' ? message.result : `the request ended with ${message.subtype}`);
+        if (message.subtype === 'success' && message.is_error) error = message.result;
+        else if (message.subtype !== 'success' && message.subtype !== 'error_max_turns') error = `the request ended with ${message.subtype}`;
       }
-      throw new Error('the request ended without a result');
-    } catch (error) {
-      const reason = abortController.signal.aborted ? 'no answer within a minute' : error instanceof Error ? error.message : String(error);
-      throw new Error(`${reason}. ${fix}`);
+    } catch (thrown) {
+      // When the session already said what went wrong, that is the clearer account.
+      error ??= reason(thrown);
     } finally {
       clearTimeout(timer);
+      line.close();
     }
+    if (called) return describe(route);
+    const failure = line.failure();
+    const why = failure?.detail ?? error;
+    if (why) throw new Error(`${why.replace(/\.$/, '')}. ${this.fix(route, failure)}`.trim());
+    throw new Error(`${describe(route)} answered but did not call a tool. batman needs a model that can call tools; choose another model.`);
   }
 
   async run(turn: Turn): Promise<TurnResult> {
+    // A ticket stays on the provider its session lives on while that provider works: moving loses the session's memory.
+    const held = turn.ticket.sessionId ? (turn.ticket.sessionRoute ?? 'claude') : undefined;
+    const routes = [...this.options.routes].sort((a, b) => Number(b.name === held) - Number(a.name === held));
+    return runWithFailover(routes, (route) => this.attempt(turn, route, route.name === held), this.cooldowns, {
+      signal: turn.signal,
+      log: (line) => this.options.log?.(`${turn.ticket.id}: ${line}`),
+    });
+  }
+
+  /** One try at the turn on one provider. `resume` continues the ticket's session, which lives on this provider. */
+  private async attempt(turn: Turn, route: Route, resume: boolean): Promise<Attempt> {
     const reports: Report[] = [];
+    if (route.missing.length) return { result: { reports, finalText: '' }, failure: `not set: ${route.missing.join(', ')}` };
+
     const report = tool(
       'report',
       'Tell the host where this ticket stands. Call it before ending every turn. Only ready, blocked, failed and a question reach the person who asked.',
@@ -83,35 +183,58 @@ export class ClaudeExecutor implements Executor {
       },
     );
 
+    const line = await this.open(route);
     const abortController = new AbortController();
     turn.signal.addEventListener('abort', () => abortController.abort(), { once: true });
+    // A refused key or a server nobody runs will not get better by retrying; end the try now and move on.
+    line.onFatal(() => abortController.abort());
 
-    let sessionId = turn.ticket.sessionId;
+    let sessionId = resume ? turn.ticket.sessionId : undefined;
     let finalText = '';
     let error: string | undefined;
-    const stream = query({
-      prompt: turnPrompt(turn),
-      options: {
-        cwd: turn.dir,
-        model: this.options.model,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: this.instructions },
-        mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report] }) },
-        allowedTools: [...this.options.allowedTools, REPORT_TOOL],
-        disallowedTools: this.options.disallowedTools,
-        // Nobody is at a keyboard: a tool that is not on the list is denied, never asked about.
-        permissionMode: 'dontAsk',
-        // The operator's and the repository's own Claude settings do not configure workers.
-        settingSources: [],
-        resume: turn.ticket.sessionId,
-        abortController,
-      },
-    });
-    for await (const message of stream) {
-      if ('session_id' in message && message.session_id) sessionId = message.session_id;
-      if (message.type !== 'result') continue;
-      if (message.subtype === 'success') finalText = message.result;
-      else error = `the session ended with ${message.subtype}`;
+    let usage: TurnResult['usage'];
+    try {
+      const stream = query({
+        // A session new to this provider has seen nothing, so it gets the whole history.
+        prompt: turnPrompt(resume ? turn : { ...turn, inputs: turn.ticket.inputs }),
+        options: {
+          cwd: turn.dir,
+          model: route.model,
+          systemPrompt: { type: 'preset', preset: 'claude_code', append: this.instructions },
+          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report] }) },
+          allowedTools: [...this.options.allowedTools, REPORT_TOOL],
+          disallowedTools: this.options.disallowedTools,
+          // Nobody is at a keyboard: a tool that is not on the list is denied, never asked about.
+          permissionMode: 'dontAsk',
+          // The operator's and the repository's own Claude settings do not configure workers.
+          settingSources: [],
+          resume: sessionId,
+          env: line.env,
+          abortController,
+        },
+      });
+      for await (const message of stream) {
+        if ('session_id' in message && message.session_id) sessionId = message.session_id;
+        if (message.type !== 'result') continue;
+        const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = message.usage;
+        usage = { input: input_tokens + cache_read_input_tokens + cache_creation_input_tokens, output: output_tokens };
+        if (message.subtype !== 'success') error = `the session ended with ${message.subtype}`;
+        else if (message.is_error) error = message.result;
+        else finalText = message.result;
+      }
+    } catch (thrown) {
+      // When the session already said what went wrong, that is the clearer account.
+      error ??= reason(thrown);
+    } finally {
+      line.close();
     }
-    return { sessionId, reports, finalText, error };
+
+    const result: TurnResult = { sessionId, reports, finalText, error, usage };
+    // Stopped from outside: neither the provider nor the work failed.
+    if (turn.signal.aborted || error === undefined) return { result };
+    const routed = line.failure();
+    if (routed) return { result: { ...result, error: routed.detail }, failure: `${routed.detail}. ${this.fix(route, routed)}`.trim() };
+    if (route.dialect === 'native' && NATIVE_FAILURE.test(error)) return { result, failure: `${error.replace(/\.$/, '')}. ${this.fix(route)}`.trim() };
+    return { result };
   }
 }
