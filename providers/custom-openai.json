@@ -1,0 +1,7 @@
+{
+  "title": "Any server that speaks the OpenAI Chat Completions API",
+  "dialect": "openai",
+  "baseUrlEnv": "CUSTOM_OPENAI_BASE_URL",
+  "keyEnv": "CUSTOM_OPENAI_API_KEY",
+  "keyOptional": true
+}

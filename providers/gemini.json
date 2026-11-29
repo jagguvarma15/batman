@@ -1,0 +1,7 @@
+{
+  "title": "Google Gemini",
+  "dialect": "openai",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+  "keyEnv": "GEMINI_API_KEY",
+  "docs": "https://ai.google.dev/gemini-api/docs/openai"
+}

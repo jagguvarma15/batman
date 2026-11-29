@@ -1,0 +1,15 @@
+{
+  "title": "OpenAI",
+  "dialect": "openai",
+  "baseUrl": "https://api.openai.com/v1",
+  "baseUrlEnv": "OPENAI_BASE_URL",
+  "keyEnv": "OPENAI_API_KEY",
+  "quirks": {
+    "maxTokensField": "max_completion_tokens",
+    "drop": [
+      "temperature",
+      "top_p"
+    ]
+  },
+  "docs": "https://platform.openai.com/docs/models"
+}

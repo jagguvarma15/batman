@@ -1,0 +1,7 @@
+{
+  "title": "NVIDIA's hosted model catalog",
+  "dialect": "openai",
+  "baseUrl": "https://integrate.api.nvidia.com/v1",
+  "keyEnv": "NVIDIA_API_KEY",
+  "docs": "https://build.nvidia.com/models"
+}
