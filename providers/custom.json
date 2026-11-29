@@ -1,0 +1,8 @@
+{
+  "title": "Any server or gateway that speaks the Anthropic Messages API",
+  "dialect": "anthropic",
+  "baseUrlEnv": "CUSTOM_BASE_URL",
+  "keyEnv": "CUSTOM_API_KEY",
+  "keyOptional": true,
+  "docs": "https://code.claude.com/docs/en/llm-gateway"
+}

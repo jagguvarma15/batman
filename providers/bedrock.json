@@ -1,0 +1,14 @@
+{
+  "title": "Claude on Amazon Bedrock",
+  "dialect": "native",
+  "requires": [
+    "AWS_REGION"
+  ],
+  "optional": [
+    "ANTHROPIC_BEDROCK_BASE_URL"
+  ],
+  "env": {
+    "CLAUDE_CODE_USE_BEDROCK": "1"
+  },
+  "docs": "https://code.claude.com/docs/en/amazon-bedrock"
+}

@@ -1,0 +1,10 @@
+{
+  "title": "vLLM server",
+  "dialect": "anthropic",
+  "baseUrl": "http://localhost:8000",
+  "baseUrlEnv": "VLLM_BASE_URL",
+  "keyEnv": "VLLM_API_KEY",
+  "keyOptional": true,
+  "serve": "scripts/providers/serve-vllm.sh",
+  "docs": "https://docs.vllm.ai"
+}

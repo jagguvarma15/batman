@@ -1,0 +1,8 @@
+{
+  "title": "Z.ai (GLM)",
+  "dialect": "anthropic",
+  "baseUrl": "https://api.z.ai/api/anthropic",
+  "baseUrlEnv": "ZAI_BASE_URL",
+  "keyEnv": "ZAI_API_KEY",
+  "docs": "https://docs.z.ai"
+}

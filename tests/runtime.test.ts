@@ -19,7 +19,8 @@ function setup(prepare?: string) {
     stateDir,
     concurrency: 2,
     pollSeconds: 1,
-    executor: { model: 'none', allowedTools: [], disallowedTools: [], prepare },
+    models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
+    executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },
   };
   const local = new LocalSource(stateDir);

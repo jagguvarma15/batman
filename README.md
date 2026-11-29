@@ -12,7 +12,7 @@ The design is inspired by DeepSeek's [dsh-superagent prototype](https://github.c
 
 ## Try it
 
-Requires Node 24 or later and a logged-in Claude Code (or `ANTHROPIC_API_KEY`). There is no build step; Node runs the TypeScript directly.
+Requires Node 24 or later and a model to work with: a logged-in Claude Code by default, or any provider in [Choosing where the model runs](#choosing-where-the-model-runs). There is no build step; Node runs the TypeScript directly.
 
 ```bash
 npm install
@@ -34,7 +34,7 @@ Without a config file, batman listens only to `batman ask`, allows only your OS 
 
 `run` and `once` check their setup first. If anything fails, they refuse to start, so nobody is told "On it" by an agent that cannot work. `batman check` runs the same checks on their own:
 
-- **Claude**: one tiny real request. This also catches an expired login, which stored credentials would not show.
+- **Model**: one real request to each configured provider, in which the model must call a tool. This catches an expired login, which stored credentials would not show, and a model that cannot call tools, which cannot work a ticket. One working provider is enough to start; the others are passed over until they recover.
 - **GitHub** (when configured): `gh` is logged in, and its account can see and push to the repository.
 - **Checkout** (when configured): it is a clone of that repository, and its `origin/HEAD` names the default branch.
 
@@ -57,7 +57,8 @@ Edit `batman.config.json`:
 | `executor.prepare` | Optional shell command that replaces the worktree, run once per ticket. It receives `BATMAN_DIR`, `BATMAN_NAME`, `BATMAN_TICKET` and `BATMAN_BRANCH` |
 | `executor.allowedTools` | The only tools a worker may use. Anything else is denied without asking |
 | `executor.disallowedTools` | Denied even when allowed. By default: merging, force-pushing, and pushing to `main` or `master` |
-| `executor.model`, `concurrency`, `pollSeconds`, `stateDir` | As named |
+| `models` | Where the model runs. See [Choosing where the model runs](#choosing-where-the-model-runs) |
+| `concurrency`, `pollSeconds`, `stateDir` | As named |
 
 batman reads, comments and opens pull requests through the `gh` CLI, as whatever account `gh` is logged in to. Give it a dedicated account if you can: everything it posts is posted under that name.
 
@@ -68,6 +69,83 @@ batman reads, comments and opens pull requests through the `gh` CLI, as whatever
 3. CI results on the pull request wake the worker. A failure gets fixed and pushed; a pass, with a self-reviewed diff, becomes "T1 is ready" with the link.
 4. Review comments from allowed people reach the same worker, which answers them in new commits.
 5. When a person merges or closes the pull request, T1 ends. `batman status` lists pull requests awaiting review under "Needs you".
+
+## Choosing where the model runs
+
+The worker is always the Claude Agent SDK: one agent loop, one set of tools, one set of rules. What changes is where its model requests go. Each destination is a **provider**, defined by one JSON file in [`providers/`](providers), and chosen in one place:
+
+```json
+"models": {
+  "use": ["claude", "openrouter", "ollama"],
+  "settings": {
+    "openrouter": { "model": "<a model OpenRouter serves>" },
+    "ollama": { "model": "qwen3-coder", "contextWindow": 65536 }
+  }
+}
+```
+
+`use` is the order of preference. Keys never go in the config. They are read from the environment and from a `.env` file next to the config; [`.env.example`](.env.example) lists every variable. A variable already set in your shell wins over the file.
+
+```bash
+bin/batman.js providers
+```
+
+lists every provider, which are in use, and what each still needs.
+
+```bash
+bin/batman.js check --provider ollama --model qwen3-coder
+```
+
+tests one provider without editing the config. `BATMAN_PROVIDER` (a name, or several with commas) and `BATMAN_MODEL` do the same for `run` and `once`.
+
+| Provider | Reached | Set | Start it with |
+| --- | --- | --- | --- |
+| `claude` (default) | by Claude Code itself | nothing: `claude auth login` | |
+| `bedrock`, `vertex`, `foundry` | by Claude Code itself | `AWS_REGION`; `ANTHROPIC_VERTEX_PROJECT_ID` and `CLOUD_ML_REGION`; `ANTHROPIC_FOUNDRY_RESOURCE` | |
+| `anthropic` | passed through | `ANTHROPIC_API_KEY` | |
+| `openrouter` | passed through | `OPENROUTER_API_KEY` | |
+| `deepseek`, `kimi`, `glm` | passed through | `DEEPSEEK_API_KEY`, `MOONSHOT_API_KEY`, `ZAI_API_KEY` | |
+| `ollama` | passed through | nothing | `scripts/providers/serve-ollama.sh` |
+| `vllm` | passed through | nothing | `scripts/providers/serve-vllm.sh` |
+| `nim` (self-hosted NVIDIA NIM) | passed through | nothing | `scripts/providers/serve-nim.sh` |
+| `lmstudio`, `llamacpp` | passed through | nothing | `scripts/providers/serve-lmstudio.sh`, `serve-llamacpp.sh` |
+| `custom` | passed through | `CUSTOM_BASE_URL` | |
+| `openai` | translated | `OPENAI_API_KEY` | |
+| `gemini` | translated | `GEMINI_API_KEY` | |
+| `nvidia` (NVIDIA's hosted catalog) | translated | `NVIDIA_API_KEY` | |
+| `groq`, `mistral`, `xai`, `together`, `fireworks`, `cerebras` | translated | `GROQ_API_KEY`, `MISTRAL_API_KEY`, `XAI_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY` | |
+| `custom-openai` | translated | `CUSTOM_OPENAI_BASE_URL` | |
+
+Only `claude` and `anthropic` come with a default model. For every other provider, name the model in `models.settings.<provider>.model`: model names change too often to ship defaults that stay right. `custom` covers any gateway that speaks the Anthropic Messages API, such as LiteLLM, Vercel AI Gateway or Cloudflare AI Gateway.
+
+### The model router
+
+Providers other than Claude Code's own are reached through a router inside batman (`src/router/`). It listens on this machine only and speaks the Anthropic Messages API to the worker.
+
+- **Passed through**: the provider already speaks that API. The router swaps in the real key and, for providers that serve other models, the model name. Prompt caching and thinking pass untouched.
+- **Translated**: the provider speaks the OpenAI Chat Completions API. The router converts each request and streams the answer back in Anthropic's form. Text, images, tool calls and tool results cross over. Prompt-caching controls, extended thinking, documents and Anthropic's server-side tools (such as web search) do not; that API has no place for them.
+
+**Keys stay out of the worker.** A worker runs shell commands a model chose. Its environment has every provider key removed, and for a routed provider it holds only the router's local address and a random token that stops working when its turn ends. The real key never leaves the batman process. Two limits: with `claude` and an `ANTHROPIC_API_KEY`, and with the cloud providers, Claude Code needs the credentials itself, so the worker's shell can see them as before.
+
+**Failover.** When a provider fails (a refused key, no quota, nobody answering, a server error) and the worker has reported nothing, the turn runs again on the next provider in `use`. The failed one is passed over for `models.cooldownSeconds` (300 by default). Work that fails on its own merits is not retried elsewhere. A ticket stays on the provider its session lives on while that provider works; when it has to move, the new session gets the ticket's whole history, but not the old session's memory of what it did.
+
+**Other models are best effort.** Claude Code's prompts and tools are tuned for Claude. Other models drive the same tools with varying skill, and a small one may not manage at all. Give local models a large context window: the worker's instructions alone run to tens of thousands of tokens, and a server with a small default cuts them off without saying so. `serve-ollama.sh` sets 65536.
+
+### Adding a provider
+
+Put a JSON file in a `providers/` folder next to your config. The file's name is the provider's name, and a file named like a built-in one replaces it.
+
+```json
+{
+  "title": "Our in-house gateway",
+  "dialect": "openai",
+  "baseUrl": "https://llm.internal.example/v1",
+  "keyEnv": "INHOUSE_API_KEY",
+  "model": "house-coder"
+}
+```
+
+`dialect` is `anthropic` (pass through), `openai` (translate) or `native` (Claude Code reaches it itself). The other fields are described in `src/providers.ts`.
 
 ## How it works
 
@@ -105,6 +183,7 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 - A worker runs commands as your OS user, with the tools in `executor.allowedTools` (Bash included by default). The allowed list is the boundary. Keep it short.
 - Only allowed people's messages and reviews reach a worker. This is stricter than the reference design, which delivers every message on a subscribed thread as context.
 - `disallowedTools` guards against mistakes; it is not a sandbox. A worker with Bash can still reach anything your user can.
+- Provider keys are kept out of a worker's environment (see [the model router](#the-model-router)), but a worker can still read files your user can, including a `.env` file. Keep keys you would not hand a worker out of its reach.
 
 ## Not built yet
 

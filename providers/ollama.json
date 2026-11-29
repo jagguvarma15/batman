@@ -1,0 +1,10 @@
+{
+  "title": "Ollama, on this machine or another",
+  "dialect": "anthropic",
+  "baseUrl": "http://localhost:11434",
+  "baseUrlEnv": "OLLAMA_BASE_URL",
+  "keyEnv": "OLLAMA_API_KEY",
+  "keyOptional": true,
+  "serve": "scripts/providers/serve-ollama.sh",
+  "docs": "https://docs.ollama.com/integrations/claude-code"
+}

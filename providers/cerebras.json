@@ -1,0 +1,7 @@
+{
+  "title": "Cerebras",
+  "dialect": "openai",
+  "baseUrl": "https://api.cerebras.ai/v1",
+  "keyEnv": "CEREBRAS_API_KEY",
+  "docs": "https://inference-docs.cerebras.ai"
+}

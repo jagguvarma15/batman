@@ -10,7 +10,8 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
     stateDir: '/tmp/none',
     concurrency: 1,
     pollSeconds: 1,
-    executor: { model: 'none', allowedTools: [], disallowedTools: [], prepare },
+    models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
+    executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: {
       local: { allow: ['alice'] },
       github: github && { repo: 'acme/app', mention: '@batman', allow: ['alice'], checkout: '/clone', ...github },
@@ -18,8 +19,12 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
   };
 }
 
-const executor = (check: () => Promise<string>): Executor => ({ run: async () => ({ reports: [], finalText: '' }), check });
-const loggedIn = executor(async () => 'claude-opus-5-5');
+/** An executor with one model provider per check given, named in order. */
+const executor = (...probes: Array<() => Promise<string>>): Executor => ({
+  run: async () => ({ reports: [], finalText: '' }),
+  probes: () => probes.map((run, index) => ({ name: `Model (${['claude', 'ollama'][index]})`, run })),
+});
+const loggedIn = executor(async () => 'claude · claude-opus-5-5');
 
 /** A fake gh and git: each answer is keyed by the command line, and an Error answer is thrown. */
 function runner(answers: Record<string, string | Error>): Runner & { calls: string[] } {
@@ -45,7 +50,7 @@ const healthy = {
 test('a ready setup passes every check, one line each', async () => {
   const { ok, lines } = await preflight(checksFor(config({}), loggedIn, runner(healthy)));
   assert.equal(ok, true);
-  assert.deepEqual(lines, ['✓ Claude: claude-opus-5-5', '✓ GitHub: acme/app as alice', '✓ Checkout: /clone (default branch main)']);
+  assert.deepEqual(lines, ['✓ Model (claude): claude · claude-opus-5-5', '✓ GitHub: acme/app as alice', '✓ Checkout: /clone (default branch main)']);
 });
 
 test('every failure is reported, not only the first', async () => {
@@ -56,7 +61,7 @@ test('every failure is reported, not only the first', async () => {
   const fake = runner({ ...healthy, 'gh api repos/acme/app --jq .permissions.push': gh, 'gh api user --jq .login': gh });
   const { ok, lines } = await preflight(checksFor(config({}), loggedOut, fake));
   assert.equal(ok, false);
-  assert.match(lines[0] ?? '', /^✗ Claude: OAuth session expired/);
+  assert.match(lines[0] ?? '', /^✗ Model \(claude\): OAuth session expired/);
   assert.equal(lines[1], '✗ GitHub: gh is not logged in. Log it in with: gh auth login');
   assert.match(lines[2] ?? '', /^✓ Checkout/);
 });
@@ -87,11 +92,29 @@ test('remote URLs of every common shape name their repository', () => {
 
 test('only what the config uses is checked', async () => {
   const fake = runner(healthy);
-  assert.deepEqual((await preflight(checksFor(config(), loggedIn, fake))).lines, ['✓ Claude: claude-opus-5-5']);
+  assert.deepEqual((await preflight(checksFor(config(), loggedIn, fake))).lines, ['✓ Model (claude): claude · claude-opus-5-5']);
   // A prepare command replaces the worktree, so the checkout is left alone.
   assert.deepEqual(
     checksFor(config({}, 'make-checkout'), loggedIn, fake).map((check) => check.name),
-    ['Claude', 'GitHub'],
+    ['Model (claude)', 'GitHub'],
   );
   assert.deepEqual(fake.calls, []);
+});
+
+test('one working model provider is enough to start; with none, batman does not start', async () => {
+  const down = async () => {
+    throw new Error('Failed to authenticate');
+  };
+  const one = await preflight(checksFor(config(), executor(down, async () => 'ollama · qwen3-coder at http://localhost:11434')));
+  assert.equal(one.ok, true);
+  assert.deepEqual(one.lines, ['✗ Model (claude): Failed to authenticate', '✓ Model (ollama): ollama · qwen3-coder at http://localhost:11434']);
+
+  const none = await preflight(checksFor(config(), executor(down, down)));
+  assert.equal(none.ok, false);
+});
+
+test('a working model provider does not excuse a failing check of another kind', async () => {
+  const gh = new ProcessError('gh api', 'gh: Not Found (HTTP 404)');
+  const fake = runner({ ...healthy, 'gh api repos/acme/app --jq .permissions.push': gh });
+  assert.equal((await preflight(checksFor(config({}), loggedIn, fake))).ok, false);
 });

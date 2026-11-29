@@ -1,0 +1,7 @@
+{
+  "title": "OpenRouter",
+  "dialect": "anthropic",
+  "baseUrl": "https://openrouter.ai/api",
+  "keyEnv": "OPENROUTER_API_KEY",
+  "docs": "https://openrouter.ai/models"
+}

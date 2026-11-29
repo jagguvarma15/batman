@@ -1,7 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import { z } from 'zod';
+
+/** What the config may set for one model provider. Keys never go here; they live in the environment. */
+const settings = z
+  .object({
+    model: z.string().optional(),
+    /** A cheaper model for Claude Code's background work, such as summaries. */
+    smallModel: z.string().optional(),
+    baseUrl: z.string().optional(),
+    /** The model's context window in tokens, so the worker compacts before it overflows. */
+    contextWindow: z.number().int().positive().optional(),
+  })
+  .strict();
 
 const schema = z.object({
   /** Where state, the local inbox and ticket directories live. */
@@ -9,9 +22,23 @@ const schema = z.object({
   /** How many tickets may have a turn running at once. */
   concurrency: z.number().int().min(1).default(2),
   pollSeconds: z.number().min(1).default(30),
+  /** Where the model runs. Each name is a definition in providers/. */
+  models: z
+    .object({
+      /** The providers to use, in order of preference. A later one takes over when an earlier one cannot serve. */
+      use: z
+        .union([z.string(), z.array(z.string()).min(1)])
+        .default(['claude'])
+        .transform((use) => (Array.isArray(use) ? use : [use])),
+      settings: z.record(z.string(), settings).default({}),
+      /** How long a provider that failed is passed over before it is tried again. */
+      cooldownSeconds: z.number().min(0).default(300),
+    })
+    .prefault({}),
   executor: z
     .object({
-      model: z.string().default('claude-opus-5-5'),
+      /** Older configs named the Claude model here. It is now models.settings.claude.model. */
+      model: z.string().optional(),
       /** Shell command run once before a ticket's first turn, in the work root. Typically creates the checkout. */
       prepare: z.string().optional(),
       /** The only tools a worker may use; anything else is denied without asking. */
@@ -53,10 +80,30 @@ export type Config = z.infer<typeof schema>;
 
 export const CONFIG_FILE = 'batman.config.json';
 
-export function loadConfig(path = CONFIG_FILE): Config {
+/** The directory a config file lives in. Its .env and its own providers/ are read from there. */
+export const configDir = (path = CONFIG_FILE) => resolve(path, '..');
+
+/**
+ * Read KEY=value lines from a .env file into the environment. A variable that
+ * is already set keeps its value, so the shell always wins over the file.
+ */
+export function loadEnv(file: string, env: Record<string, string | undefined> = process.env): void {
+  if (!existsSync(file)) return;
+  for (const [name, value] of Object.entries(parseEnv(readFileSync(file, 'utf8')))) {
+    if (env[name] === undefined) env[name] = value;
+  }
+}
+
+export function loadConfig(path = CONFIG_FILE, env: Record<string, string | undefined> = process.env): Config {
   const file = resolve(path);
   const raw = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const config = schema.parse(raw);
+  const { models } = config;
+  if (config.executor.model && !models.settings.claude?.model) models.settings.claude = { ...models.settings.claude, model: config.executor.model };
+  // For one run: BATMAN_PROVIDER=ollama,openrouter BATMAN_MODEL=qwen3-coder batman run
+  if (env.BATMAN_PROVIDER) models.use = env.BATMAN_PROVIDER.split(',').map((name) => name.trim()).filter(Boolean);
+  const first = models.use[0];
+  if (env.BATMAN_MODEL && first) models.settings[first] = { ...models.settings[first], model: env.BATMAN_MODEL };
   // Relative to the config file, so the CLI works from any directory with --config.
   const here = (path: string) => resolve(file, '..', path);
   const github = config.sources.github;
@@ -73,7 +120,7 @@ export function exampleConfig(): string {
       stateDir: '.batman',
       concurrency: 2,
       pollSeconds: 30,
-      executor: { model: 'claude-opus-5-5' },
+      models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } } },
       sources: {
         local: { allow: [userInfo().username] },
         github: { repo: 'OWNER/REPO', mention: '@batman', allow: ['your-github-login'], checkout: '../path/to/a/clone' },

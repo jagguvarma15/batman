@@ -1,0 +1,10 @@
+{
+  "title": "LM Studio",
+  "dialect": "anthropic",
+  "baseUrl": "http://localhost:1234",
+  "baseUrlEnv": "LMSTUDIO_BASE_URL",
+  "keyEnv": "LMSTUDIO_API_KEY",
+  "keyOptional": true,
+  "serve": "scripts/providers/serve-lmstudio.sh",
+  "docs": "https://lmstudio.ai/docs/integrations/claude-code"
+}

@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CONFIG_FILE, exampleConfig, loadConfig, type Config } from './config.ts';
+import { CONFIG_FILE, configDir, exampleConfig, loadConfig, loadEnv, type Config } from './config.ts';
 import { openPullRequests, stage, type Stage, type State, type Ticket } from './core/model.ts';
 import { ClaudeExecutor } from './executor/claude.ts';
 import type { Executor } from './executor/executor.ts';
 import { checksFor, preflight } from './preflight.ts';
+import { BUILT_IN, loadProviders, resolveRoute, resolveRoutes, secretsOf, type Definition } from './providers.ts';
 import { requestStop, Runtime, statePath } from './runtime.ts';
 import { GitHubSource } from './sources/github.ts';
 import { LocalSource } from './sources/local.ts';
@@ -16,7 +17,10 @@ import { loadState } from './store.ts';
 const USAGE = `batman: a proactive coding agent
 
   batman init                       write an example ${CONFIG_FILE}
-  batman check                      check that Claude, GitHub and the checkout are ready
+  batman check                      check that a model provider, GitHub and the checkout are ready
+      --provider <name>             check this model provider instead of the configured ones
+      --model <id>                  with this model
+  batman providers                  list the model providers and what each still needs
   batman run                        listen for requests and work on them until interrupted
   batman once                       process what is waiting, finish the work, and exit
       --no-check                    start without checking first (run and once check by default)
@@ -27,14 +31,35 @@ const USAGE = `batman: a proactive coding agent
   batman stop <ticket>              stop a ticket
 
   --config <path>                   use another config file
+
+Keys are read from the environment and from a .env file next to the config.
+BATMAN_PROVIDER and BATMAN_MODEL override the config for one run.
 `;
+
+const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
 
 function buildRuntime(config: Config, executor: Executor): Runtime {
   const sources: Source[] = [];
   if (config.sources.local) sources.push(new LocalSource(config.stateDir));
   if (config.sources.github) sources.push(new GitHubSource(config.sources.github, config.pollSeconds));
-  const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
   return new Runtime({ config, sources, executor, log });
+}
+
+/** Every model provider, whether it is in use, and what it still needs before it can be tried. */
+export function renderProviders(providers: Record<string, Definition>, config: Config, env: Record<string, string | undefined> = process.env): string {
+  const { use, settings } = config.models;
+  const width = Math.max(...Object.keys(providers).map((name) => name.length));
+  const rows = Object.entries(providers)
+    .sort(([a], [b]) => (use.indexOf(a) + 1 || 99) - (use.indexOf(b) + 1 || 99) || a.localeCompare(b))
+    .map(([name, provider]) => {
+      const route = resolveRoute(name, provider, settings[name], env);
+      // A missing model name is a choice still to make, not something broken.
+      const unset = route.missing.filter((item) => /^[A-Z0-9_]+$/.test(item));
+      const needs = [...(unset.length ? [`set ${unset.join(', ')}`] : []), ...(route.model ? [] : ['name a model'])];
+      const place = use.includes(name) ? String(use.indexOf(name) + 1) : ' ';
+      return `  ${place} ${unset.length ? '✗' : '✓'} ${name.padEnd(width)}  ${provider.dialect.padEnd(9)}  ${provider.title}${needs.length ? `\n${' '.repeat(width + 8)}${needs.join('; ')}` : ''}`;
+    });
+  return [`Model providers. In use, in order: ${use.join(', ')}`, '', ...rows].join('\n');
 }
 
 /** Run the checks and print one line each. */
@@ -67,8 +92,11 @@ function lock(stateDir: string): () => void {
   return () => rmSync(path, { force: true });
 }
 
+const thousands = (count: number) => (count >= 1000 ? `${Math.round(count / 1000)}k` : String(count));
+
 function line(ticket: Ticket, detail?: string): string {
-  return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.threads[0]}`;
+  const used = ticket.usage ? `  ·  ${thousands(ticket.usage.input)} tokens in, ${thousands(ticket.usage.output)} out` : '';
+  return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.threads[0]}${used}`;
 }
 
 /** What needs a person comes first; a healthy state takes almost no space. */
@@ -107,6 +135,8 @@ export async function main(argv: string[]): Promise<void> {
       config: { type: 'string' },
       thread: { type: 'string' },
       'no-check': { type: 'boolean' },
+      provider: { type: 'string' },
+      model: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -116,36 +146,63 @@ export async function main(argv: string[]): Promise<void> {
   if (command === 'init') {
     if (existsSync(CONFIG_FILE)) throw new Error(`${CONFIG_FILE} already exists.`);
     writeFileSync(CONFIG_FILE, exampleConfig());
-    return void console.log(`Wrote ${CONFIG_FILE}. Edit the repository and the allowed lists before you run batman.`);
+    return void console.log(
+      `Wrote ${CONFIG_FILE}. Edit the repository and the allowed lists before you run batman.\nTo use another model provider, see: batman providers. Keys go in a .env file here; .env.example lists them.`,
+    );
   }
 
-  const config = loadConfig(values.config);
-  const executor = () => new ClaudeExecutor(config.executor);
+  const home = configDir(values.config);
+  loadEnv(join(home, '.env'));
+  const overrides = { ...(values.provider && { BATMAN_PROVIDER: values.provider }), ...(values.model && { BATMAN_MODEL: values.model }) };
+  const config = loadConfig(values.config, { ...process.env, ...overrides });
+  // A definition next to the config replaces the built-in one of the same name.
+  const providers = loadProviders([BUILT_IN, join(home, 'providers')]);
+  const executor = () =>
+    new ClaudeExecutor({
+      routes: resolveRoutes(config.models, providers),
+      secrets: secretsOf(providers),
+      allowedTools: config.executor.allowedTools,
+      disallowedTools: config.executor.disallowedTools,
+      cooldownSeconds: config.models.cooldownSeconds,
+      log,
+    });
   switch (command) {
-    case 'check':
-      if (!(await check(config, executor()))) process.exitCode = 1;
+    case 'providers':
+      return void console.log(renderProviders(providers, config));
+    case 'check': {
+      const worker = executor();
+      try {
+        if (!(await check(config, worker))) process.exitCode = 1;
+      } finally {
+        await worker.close();
+      }
       return;
+    }
     case 'run': {
       const worker = executor();
-      await ready(config, worker, values['no-check']);
-      const unlock = lock(config.stateDir);
       const abort = new AbortController();
       for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => abort.abort());
+      let unlock = () => {};
       try {
+        await ready(config, worker, values['no-check']);
+        unlock = lock(config.stateDir);
         await buildRuntime(config, worker).run(abort.signal);
       } finally {
         unlock();
+        await worker.close();
       }
       return;
     }
     case 'once': {
       const worker = executor();
-      await ready(config, worker, values['no-check']);
-      const unlock = lock(config.stateDir);
+      let unlock = () => {};
       try {
+        await ready(config, worker, values['no-check']);
+        unlock = lock(config.stateDir);
         await buildRuntime(config, worker).once();
       } finally {
         unlock();
+        await worker.close();
       }
       return;
     }
