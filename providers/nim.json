@@ -1,0 +1,10 @@
+{
+  "title": "NVIDIA NIM, self-hosted",
+  "dialect": "anthropic",
+  "baseUrl": "http://localhost:8000",
+  "baseUrlEnv": "NIM_BASE_URL",
+  "keyEnv": "NIM_API_KEY",
+  "keyOptional": true,
+  "serve": "scripts/providers/serve-nim.sh",
+  "docs": "https://docs.nvidia.com/nim/large-language-models/latest/"
+}

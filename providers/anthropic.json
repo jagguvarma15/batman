@@ -1,0 +1,11 @@
+{
+  "title": "Anthropic API, with an API key",
+  "dialect": "anthropic",
+  "baseUrl": "https://api.anthropic.com",
+  "keyEnv": "ANTHROPIC_API_KEY",
+  "auth": "x-api-key",
+  "passModel": true,
+  "model": "claude-opus-5-5",
+  "smallModel": "claude-haiku-5-5",
+  "docs": "https://console.anthropic.com/settings/keys"
+}

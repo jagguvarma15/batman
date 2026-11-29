@@ -1,0 +1,8 @@
+{
+  "title": "Moonshot AI (Kimi)",
+  "dialect": "anthropic",
+  "baseUrl": "https://api.moonshot.ai/anthropic",
+  "baseUrlEnv": "MOONSHOT_BASE_URL",
+  "keyEnv": "MOONSHOT_API_KEY",
+  "docs": "https://platform.moonshot.ai/docs"
+}

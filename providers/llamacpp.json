@@ -1,0 +1,10 @@
+{
+  "title": "llama.cpp server",
+  "dialect": "anthropic",
+  "baseUrl": "http://localhost:8080",
+  "baseUrlEnv": "LLAMACPP_BASE_URL",
+  "keyEnv": "LLAMACPP_API_KEY",
+  "keyOptional": true,
+  "serve": "scripts/providers/serve-llamacpp.sh",
+  "docs": "https://huggingface.co/blog/ggml-org/anthropic-messages-api-in-llamacpp"
+}
