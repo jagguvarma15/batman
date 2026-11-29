@@ -155,7 +155,13 @@ export class Runtime {
     if (this.stopping) return;
 
     ticket.running = false;
-    if (result.sessionId) ticket.sessionId = result.sessionId;
+    if (result.sessionId) {
+      ticket.sessionId = result.sessionId;
+      ticket.sessionRoute = result.route;
+    }
+    if (result.usage) {
+      ticket.usage = { input: (ticket.usage?.input ?? 0) + result.usage.input, output: (ticket.usage?.output ?? 0) + result.usage.output };
+    }
     for (const report of result.reports) applyReport(this.state, ticket.id, report);
     if (!result.reports.some((report) => report.kind !== 'progress')) {
       const said = result.finalText ? ` Its last words: ${result.finalText.slice(0, 500)}` : '';
@@ -163,7 +169,7 @@ export class Runtime {
       applyReport(this.state, ticket.id, { kind: 'failed', summary, at: new Date().toISOString() });
     }
     this.save();
-    this.log(`${ticket.id}: turn ended (${ticket.reports.at(-1)?.kind ?? 'no report'})`);
+    this.log(`${ticket.id}: turn ended (${ticket.reports.at(-1)?.kind ?? 'no report'})${result.route ? ` on ${result.route}` : ''}`);
     await this.flush();
   }
 
