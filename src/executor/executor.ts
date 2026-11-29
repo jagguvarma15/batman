@@ -17,6 +17,17 @@ export interface TurnResult {
   /** The worker's last words, used when it ends a turn without reporting. */
   finalText: string;
   error?: string;
+  /** The model provider that served this turn, when one did. */
+  route?: string;
+  /** Tokens this turn used, as the session reports them. */
+  usage?: { input: number; output: number };
+}
+
+/** One check that the executor can work, such as that a model provider answers and calls tools. */
+export interface Probe {
+  name: string;
+  /** Resolves with a short detail; rejects with the fix. */
+  run(): Promise<string>;
 }
 
 /**
@@ -25,8 +36,10 @@ export interface TurnResult {
  */
 export interface Executor {
   run(turn: Turn): Promise<TurnResult>;
-  /** Prove the executor can work, such as that it is logged in. Resolves with a short detail; rejects with the fix. */
-  check?(): Promise<string>;
+  /** The checks to run before starting. The executor can work when at least one passes. */
+  probes?(): Probe[];
+  /** Release what the executor holds open. */
+  close?(): Promise<void>;
 }
 
 /** The message a worker receives at the start of a turn. */
