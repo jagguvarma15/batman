@@ -1,3 +1,5 @@
 node_modules/
 .batman/
 batman.config.json
+.env
+*.log
