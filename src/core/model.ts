@@ -107,6 +107,10 @@ export interface Ticket {
   reports: Report[];
   /** The Executor's session, kept so later turns continue the same conversation. */
   sessionId?: string;
+  /** The model provider the session lives on. A session is only continued there. */
+  sessionRoute?: string;
+  /** Tokens used so far, across turns. */
+  usage?: { input: number; output: number };
   running: boolean;
   createdAt: string;
 }
