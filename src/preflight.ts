@@ -6,13 +6,16 @@ import { ProcessError, run } from './process.ts';
 export interface Check {
   name: string;
   run(): Promise<string>;
+  /** Checks that share a group are alternatives: the group passes when any one of them does. */
+  group?: string;
 }
 
 export type Runner = typeof run;
 
 /**
  * Run every check at once, so one failure never hides another, and describe
- * each in one line.
+ * each in one line. A check on its own must pass; of the checks in a group,
+ * such as the model providers, one is enough.
  */
 export async function preflight(checks: Check[]): Promise<{ ok: boolean; lines: string[] }> {
   const results = await Promise.allSettled(checks.map((check) => check.run()));
@@ -21,7 +24,9 @@ export async function preflight(checks: Check[]): Promise<{ ok: boolean; lines: 
     if (result.status === 'fulfilled') return `✓ ${name}${result.value ? `: ${result.value}` : ''}`;
     return `✗ ${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`;
   });
-  return { ok: results.every((result) => result.status === 'fulfilled'), lines };
+  const passed = (index: number) => results[index]?.status === 'fulfilled';
+  const ok = checks.every((check, index) => (check.group ? checks.some((other, at) => other.group === check.group && passed(at)) : passed(index)));
+  return { ok, lines };
 }
 
 /** The owner/name a git remote URL points at, from https, ssh and scp-style URLs alike. */
@@ -34,11 +39,8 @@ const detail = (error: unknown) => (error instanceof ProcessError ? error.detail
 
 /** The checks this configuration needs. */
 export function checksFor(config: Config, executor: Executor, runner: Runner = run): Check[] {
-  const checks: Check[] = [];
-  if (executor.check) {
-    const check = executor.check.bind(executor);
-    checks.push({ name: 'Claude', run: check });
-  }
+  // One working model provider is enough to start; the others are passed over until they recover.
+  const checks: Check[] = (executor.probes?.() ?? []).map((probe) => ({ ...probe, group: 'model' }));
 
   const github = config.sources.github;
   if (github) {
