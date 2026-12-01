@@ -1,4 +1,4 @@
-import type { Input, Report, Ticket } from '../core/model.ts';
+import type { Input, Report, Ticket, Usage } from '../core/model.ts';
 
 export interface Turn {
   ticket: Ticket;
@@ -9,6 +9,8 @@ export interface Turn {
   signal: AbortSignal;
   /** Where the work goes: branch, repository, linked pull requests. */
   facts: string[];
+  /** Called as the turn goes, with the tokens it has used so far, so a limit can stop it midway. */
+  spent?(usage: Usage): void;
 }
 
 export interface TurnResult {
@@ -19,8 +21,8 @@ export interface TurnResult {
   error?: string;
   /** The model provider that served this turn, when one did. */
   route?: string;
-  /** Tokens this turn used, as the session reports them. */
-  usage?: { input: number; output: number };
+  /** Tokens this turn used. A turn that was cut short still says what it used up to then. */
+  usage?: Usage;
 }
 
 /** One check that the executor can work, such as that a model provider answers and calls tools. */
