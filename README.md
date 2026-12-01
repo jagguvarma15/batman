@@ -58,6 +58,7 @@ Edit `batman.config.json`:
 | `executor.allowedTools` | The only tools a worker may use. Anything else is denied without asking |
 | `executor.disallowedTools` | Denied even when allowed. By default: merging, force-pushing, and pushing to `main` or `master` |
 | `models` | Where the model runs. See [Choosing where the model runs](#choosing-where-the-model-runs) |
+| `limits` | How long a turn may run and how many tokens the work may use. See [Limits](#limits) |
 | `concurrency`, `pollSeconds`, `stateDir` | As named |
 
 batman reads, comments and opens pull requests through the `gh` CLI, as whatever account `gh` is logged in to. Give it a dedicated account if you can: everything it posts is posted under that name.
@@ -69,6 +70,22 @@ batman reads, comments and opens pull requests through the `gh` CLI, as whatever
 3. CI results on the pull request wake the worker. A failure gets fixed and pushed; a pass, with a self-reviewed diff, becomes "T1 is ready" with the link.
 4. Review comments from allowed people reach the same worker, which answers them in new commits.
 5. When a person merges or closes the pull request, T1 ends. `batman status` lists pull requests awaiting review under "Needs you".
+
+### Limits
+
+Nobody watches a worker, so three limits bound it. All are on by default.
+
+| Setting | Default | What it bounds |
+| --- | --- | --- |
+| `limits.turnMinutes` | 60 | How long one turn may run |
+| `limits.ticketTokens` | 20,000,000 | The tokens one ticket may use, across its turns |
+| `limits.dailyTokens` | 200,000,000 | The tokens all tickets together may use in one day, by the clock of the machine batman runs on |
+
+Set one to `null` to remove it. Tokens count everything the model reads and writes. A worker sends its whole conversation again with every step, so a long turn uses millions of tokens, most of them read from cache at a lower price. The count is the same for every provider, which a price would not be.
+
+- **A turn that reaches its time limit, or a ticket that uses up its tokens, is paused.** The turn is stopped where it is, and the thread is told once: `T1 is paused: ... Reply here to let it continue.` Nothing runs on the ticket until an allowed person replies there. A CI result does not wake it. The reply lets it run again, with its tokens counted from zero, and the worker is told its last turn was cut short.
+- **When the day's tokens are used up, everything waits for the next day.** Running turns stop, no turn starts, and no ticket is paused or blamed. The log and `batman status` say so. The stopped work picks up by itself the next day.
+- **A stopped turn is still counted.** So is a turn cut off by `batman stop` or by shutting batman down. The count is taken from each model response as it ends, not from the turn's total at the end.
 
 ## Choosing where the model runs
 
@@ -173,6 +190,7 @@ The rules that matter:
 - **A ticket follows its pull requests.** Their CI results, merge and close reach it without granting anything new: they wake open work only, and never resume ended work.
 - **Follow-ups need no mention.** An allowed person's later message on a thread with open work goes to that work. On finished work, it resumes the same session under the same Mandate, as long as the person who asked is still allowed.
 - **Stop is final.** An allowed person saying "stop" to the agent ends the work on that thread. Stopped work receives nothing more; new work there needs a new request.
+- **Limits pause, they do not fail.** A ticket stopped by a limit keeps its session and its place, and waits for a person. See [Limits](#limits).
 - **A turn must end with a report.** One that fails, or ends without reporting, is reported as a failure. The next message retries it.
 - **Restarts are safe.** State is one JSON file written atomically. A turn interrupted by a restart runs again with a note saying so.
 
@@ -187,7 +205,7 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 
 ## Not built yet
 
-Proactive work from written rules (with an observe-only mode first), spending and time limits, a sandboxed shell, a chat Source, and a web panel.
+Proactive work from written rules (with an observe-only mode first), a sandboxed shell, a chat Source, and a web panel.
 
 ## Development
 
