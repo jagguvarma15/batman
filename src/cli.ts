@@ -3,6 +3,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, configDir, exampleConfig, loadConfig, loadEnv, type Config } from './config.ts';
+import { compact, dayOf, usedOn, type Limits } from './core/limits.ts';
 import { openPullRequests, stage, type Stage, type State, type Ticket } from './core/model.ts';
 import { ClaudeExecutor } from './executor/claude.ts';
 import type { Executor } from './executor/executor.ts';
@@ -92,21 +93,20 @@ function lock(stateDir: string): () => void {
   return () => rmSync(path, { force: true });
 }
 
-const thousands = (count: number) => (count >= 1000 ? `${Math.round(count / 1000)}k` : String(count));
-
 function line(ticket: Ticket, detail?: string): string {
-  const used = ticket.usage ? `  ·  ${thousands(ticket.usage.input)} tokens in, ${thousands(ticket.usage.output)} out` : '';
+  const used = ticket.usage ? `  ·  ${compact(ticket.usage.input)} tokens in, ${compact(ticket.usage.output)} out` : '';
   return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.threads[0]}${used}`;
 }
 
 /** What needs a person comes first; a healthy state takes almost no space. */
-export function renderStatus(state: State): string {
+export function renderStatus(state: State, limits?: Limits, now = new Date()): string {
   const by = new Map<Stage, Ticket[]>();
   for (const ticket of Object.values(state.tickets)) by.set(stage(ticket), [...(by.get(stage(ticket)) ?? []), ticket]);
   const last = (ticket: Ticket) => ticket.reports.findLast((report) => report.kind !== 'progress');
   const out: string[] = [];
 
   const needs = [
+    ...(by.get('paused') ?? []).map((ticket) => line(ticket, `Paused: ${ticket.held?.reason}. Reply on its thread to let it continue.`)),
     ...(by.get('needs-answer') ?? []).map((ticket) => line(ticket, `Question: ${last(ticket)?.question}`)),
     ...(by.get('blocked') ?? []).map((ticket) => line(ticket, `Blocked: ${last(ticket)?.summary}`)),
     ...(by.get('failed') ?? []).map((ticket) => line(ticket, `Failed: ${last(ticket)?.summary}`)),
@@ -124,6 +124,11 @@ export function renderStatus(state: State): string {
   const ended = by.get('ended')?.length ?? 0;
   if (!needs.length && !working.length) out.push('Nothing needs you.');
   out.push(`${idle} waiting on events, ${ended} ended.`);
+  if (limits && limits.dailyTokens !== null) {
+    const used = usedOn(state, dayOf(now));
+    const full = used >= limits.dailyTokens ? ' Nothing more runs until tomorrow.' : '';
+    out.push(`Today: ${compact(used)} of ${compact(limits.dailyTokens)} tokens used.${full}`);
+  }
   return out.join('\n');
 }
 
@@ -214,7 +219,7 @@ export async function main(argv: string[]): Promise<void> {
       return void console.log(`Sent on ${thread}. A running batman picks it up; otherwise run: batman once`);
     }
     case 'status':
-      return void console.log(renderStatus(loadState(statePath(config.stateDir))));
+      return void console.log(renderStatus(loadState(statePath(config.stateDir)), config.limits));
     case 'log': {
       const state = loadState(statePath(config.stateDir));
       for (const item of state.dispositions.slice(-30)) {

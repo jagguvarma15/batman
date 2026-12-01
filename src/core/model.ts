@@ -77,6 +77,14 @@ export interface Input {
   triggerId?: string;
 }
 
+/** Tokens a model read and wrote. Input counts everything it was sent, cached or not. */
+export interface Usage {
+  input: number;
+  output: number;
+}
+
+export const tokens = (usage?: Usage) => (usage ? usage.input + usage.output : 0);
+
 export type EndReason = 'completed' | 'dropped' | 'stopped' | 'merged' | 'closed';
 
 /** A pull request opened from a ticket's branch. */
@@ -110,7 +118,11 @@ export interface Ticket {
   /** The model provider the session lives on. A session is only continued there. */
   sessionRoute?: string;
   /** Tokens used so far, across turns. */
-  usage?: { input: number; output: number };
+  usage?: Usage;
+  /** Set when a limit stopped the work. Only a person's message continues it; an event does not. */
+  held?: { reason: string; at: string };
+  /** The tokens already used when a person last restarted the work. The ticket's limit counts from here. */
+  budgetFrom?: number;
   running: boolean;
   createdAt: string;
 }
@@ -134,9 +146,11 @@ export interface State {
   dispositions: Disposition[];
   tickets: Record<string, Ticket>;
   outbox: Outgoing[];
+  /** Tokens all tickets used on one day, for the daily limit. */
+  spent?: { day: string; tokens: number };
 }
 
-export type Stage = 'needs-answer' | 'blocked' | 'failed' | 'review' | 'queued' | 'working' | 'idle' | 'ended';
+export type Stage = 'paused' | 'needs-answer' | 'blocked' | 'failed' | 'review' | 'queued' | 'working' | 'idle' | 'ended';
 
 export function emptyState(): State {
   return { version: 2, seq: 0, cursors: {}, triggers: {}, dispositions: [], tickets: {}, outbox: [] };
@@ -146,6 +160,7 @@ export function emptyState(): State {
 export function stage(ticket: Ticket): Stage {
   if (ticket.state === 'ended') return 'ended';
   if (ticket.running) return 'working';
+  if (ticket.held) return 'paused';
   if (ticket.inputs.some((input) => !input.delivered)) return 'queued';
   const last = ticket.reports.findLast((report) => report.kind !== 'progress');
   if (last?.kind === 'failed') return 'failed';

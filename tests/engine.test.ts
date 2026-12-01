@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyReport, intake, linkPullRequests, pending, recover, requestText, stopTicket } from '../src/core/engine.ts';
+import { applyReport, hold, interrupt, intake, linkPullRequests, pending, recover, requestText, stopTicket } from '../src/core/engine.ts';
 import { gate, makePolicy } from '../src/core/gate.ts';
 import { emptyState, stage, type PullRequest, type Report, type State, type Trigger } from '../src/core/model.ts';
 import { migrate } from '../src/store.ts';
@@ -253,6 +253,46 @@ test('review comments reach the work only from allowed people', () => {
   const review = (actor: string) => trigger({ thread: 'acme/app#20', addressed: null, actor: { id: actor, bot: false }, text: 'Please rename the helper.' });
   assert.equal(intake(state, review('mallory'), policy)?.kind, 'ignore');
   assert.equal(intake(state, review('alice'), policy)?.kind, 'followup');
+});
+
+const waiting = (state: State) => (pending(state)[0]?.inputs ?? []).filter((input) => !input.delivered).map((input) => input.text);
+
+test("a limit pauses work: events no longer wake it, and a person's reply restarts it with its tokens counted afresh", () => {
+  const state = withPullRequest();
+  const ticket = state.tickets.T1!;
+  ticket.usage = { input: 900, output: 100 };
+
+  assert.equal(hold(state, 'T1', 'this work has used 1k tokens, and its limit is 1k'), true);
+  assert.equal(hold(state, 'T1', 'again'), false, 'paused work is told once');
+  assert.deepEqual(said(state), ['T1 is paused: this work has used 1k tokens, and its limit is 1k. Reply here to let it continue.']);
+  assert.equal(stage(ticket), 'paused');
+
+  assert.equal(intake(state, ci('failure'), policy)?.kind, 'event');
+  assert.deepEqual(pending(state), [], 'CI does not wake paused work');
+  assert.equal(stage(ticket), 'paused');
+  intake(state, trigger({ actor: { id: 'mallory', bot: false }, addressed: null, text: 'go on' }), policy);
+  assert.ok(ticket.held, 'nor does someone who may not ask for work');
+
+  intake(state, trigger({ addressed: null, text: 'go on' }), policy);
+  assert.equal(ticket.held, undefined);
+  assert.equal(ticket.budgetFrom, 1000);
+  assert.deepEqual(waiting(state), ['CI failure', 'go on'], 'what arrived during the pause is delivered with the go-ahead');
+});
+
+test('a turn cut short leaves a note for the next one, and work that has ended is not paused', () => {
+  const state = emptyState();
+  intake(state, trigger(), policy);
+  deliver(state, 'T1');
+  interrupt(state, 'T1', 'a turn ran for 60 minutes, the limit for one turn');
+  assert.deepEqual(waiting(state), ['Your previous turn was stopped: a turn ran for 60 minutes, the limit for one turn. Check the state of your directory and continue.']);
+
+  hold(state, 'T1', 'a turn ran for 60 minutes, the limit for one turn');
+  stopTicket(state, 'T1');
+  assert.equal(state.tickets.T1!.held, undefined, 'stopping ends the pause too');
+  assert.equal(hold(state, 'T1', 'again'), false);
+  state.outbox.length = 0;
+  interrupt(state, 'T1', 'again');
+  assert.equal(state.tickets.T1!.inputs.filter((input) => !input.delivered).length, 1, 'ended work gets no note');
 });
 
 test('a state file from version 1 loads', () => {

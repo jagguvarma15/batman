@@ -22,6 +22,18 @@ const schema = z.object({
   /** How many tickets may have a turn running at once. */
   concurrency: z.number().int().min(1).default(2),
   pollSeconds: z.number().min(1).default(30),
+  /** What bounds the work. Set one to null to remove that limit. */
+  limits: z
+    .object({
+      /** Minutes one turn may run before it is stopped and its ticket paused. */
+      turnMinutes: z.number().positive().nullable().default(60),
+      /** Tokens one ticket may use, read and written, before it is paused for a person. */
+      ticketTokens: z.number().int().positive().nullable().default(20_000_000),
+      /** Tokens all tickets together may use in one day. Once used up, nothing runs until the next day. */
+      dailyTokens: z.number().int().positive().nullable().default(200_000_000),
+    })
+    .strict()
+    .prefault({}),
   /** Where the model runs. Each name is a definition in providers/. */
   models: z
     .object({
@@ -120,6 +132,7 @@ export function exampleConfig(): string {
       stateDir: '.batman',
       concurrency: 2,
       pollSeconds: 30,
+      limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
       models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } } },
       sources: {
         local: { allow: [userInfo().username] },

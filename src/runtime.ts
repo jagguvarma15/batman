@@ -2,9 +2,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config } from './config.ts';
-import { applyReport, intake, linkPullRequests, pending, recover, stopTicket } from './core/engine.ts';
+import { applyReport, hold, interrupt, intake, linkPullRequests, pending, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
-import { openPullRequests, type State, type Ticket } from './core/model.ts';
+import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
+import { openPullRequests, tokens, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
 import type { Executor, TurnResult } from './executor/executor.ts';
 import { MARKER } from './sources/github.ts';
@@ -25,6 +26,22 @@ export interface RuntimeOptions {
   sources: Source[];
   executor: Executor;
   log?: (line: string) => void;
+  /** The clock the limits read. */
+  now?: () => Date;
+}
+
+/** A turn in flight. */
+interface Active {
+  done: Promise<void>;
+  abort: AbortController;
+  /** Tokens it has used so far. */
+  spent: number;
+}
+
+/** Why a limit stopped a turn, and whether its ticket then waits for a person. */
+interface Halt {
+  why: string;
+  pause: boolean;
 }
 
 /**
@@ -39,7 +56,10 @@ export class Runtime {
   private executor: Executor;
   private policy: Policy;
   private log: (line: string) => void;
-  private active = new Map<string, { done: Promise<void>; abort: AbortController }>();
+  private now: () => Date;
+  private active = new Map<string, Active>();
+  /** The day the daily limit was last announced as reached, so the log says it once. */
+  private fullOn?: string;
   private polledAt = new Map<string, number>();
   private flushing = false;
   private stopping = false;
@@ -49,6 +69,7 @@ export class Runtime {
     this.sources = options.sources;
     this.executor = options.executor;
     this.log = options.log ?? (() => {});
+    this.now = options.now ?? (() => new Date());
     this.policy = makePolicy({
       local: this.config.sources.local?.allow ?? [],
       github: this.config.sources.github?.allow ?? [],
@@ -69,12 +90,48 @@ export class Runtime {
     for (const [id, turn] of this.active) {
       if (this.state.tickets[id]?.state === 'ended') turn.abort.abort();
     }
+    const full = this.overDay();
+    if (full && this.fullOn !== this.day()) {
+      this.fullOn = this.day();
+      this.log(`${full}; no turn starts until tomorrow`);
+    }
     for (const ticket of pending(this.state)) {
-      if (this.active.size >= this.config.concurrency) break;
-      const abort = new AbortController();
-      this.active.set(ticket.id, { abort, done: this.work(ticket, abort.signal) });
+      if (full || this.active.size >= this.config.concurrency) break;
+      const over = this.overTicket(ticket);
+      if (over) {
+        this.pause(ticket, over);
+        continue;
+      }
+      const turn: Active = { abort: new AbortController(), spent: 0, done: Promise.resolve() };
+      this.active.set(ticket.id, turn);
+      turn.done = this.work(ticket, turn);
     }
     await this.flush();
+  }
+
+  private day(): string {
+    return dayOf(this.now());
+  }
+
+  /** Why this ticket may use no more tokens, if it may not. `more` counts a turn in flight. */
+  private overTicket(ticket: Ticket, more = 0): string | undefined {
+    const limit = this.config.limits.ticketTokens;
+    const used = usedBy(ticket) + more;
+    return limit !== null && used >= limit ? `this work has used ${compact(used)} tokens, and its limit is ${compact(limit)}` : undefined;
+  }
+
+  /** Why nothing may use more tokens today, if nothing may. Counts the turns in flight. */
+  private overDay(): string | undefined {
+    const limit = this.config.limits.dailyTokens;
+    if (limit === null) return undefined;
+    const used = usedOn(this.state, this.day()) + [...this.active.values()].reduce((sum, turn) => sum + turn.spent, 0);
+    return used >= limit ? `all work today has used ${compact(used)} tokens, and the limit for one day is ${compact(limit)}` : undefined;
+  }
+
+  private pause(ticket: Ticket, reason: string): void {
+    if (!hold(this.state, ticket.id, reason)) return;
+    this.save();
+    this.log(`${ticket.id}: paused (${reason})`);
   }
 
   /** Run until nothing is left to do. For one-shot use and tests. */
@@ -134,7 +191,8 @@ export class Runtime {
     this.save();
   }
 
-  private async work(ticket: Ticket, signal: AbortSignal): Promise<void> {
+  private async work(ticket: Ticket, turn: Active): Promise<void> {
+    const { signal } = turn.abort;
     // A session that never started has seen nothing, so it gets the whole history.
     const inputs = ticket.sessionId ? ticket.inputs.filter((input) => !input.delivered) : [...ticket.inputs];
     for (const input of ticket.inputs) input.delivered = true;
@@ -142,34 +200,69 @@ export class Runtime {
     this.save();
     this.log(`${ticket.id}: turn started (${ticket.title})`);
 
+    // The first limit a turn reaches stops it.
+    let halt: Halt | undefined;
+    const stop = (reached: Halt) => {
+      if (halt) return;
+      halt = reached;
+      turn.abort.abort();
+    };
+    const minutes = this.config.limits.turnMinutes;
+    let timer: NodeJS.Timeout | undefined;
+
     let result: TurnResult;
     try {
       const { dir, base } = await this.prepare(ticket);
-      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base) });
+      if (minutes !== null) {
+        const why = `a turn ran for ${minutes} minute${minutes === 1 ? '' : 's'}, the limit for one turn`;
+        timer = setTimeout(() => stop({ why, pause: true }), minutes * 60_000);
+      }
+      const spent = (usage: Usage) => {
+        turn.spent = tokens(usage);
+        const over = this.overTicket(ticket, turn.spent);
+        const full = over ? undefined : this.overDay();
+        if (over) stop({ why: over, pause: true });
+        // The day's limit is nobody's fault: the work waits for tomorrow, not for a person.
+        else if (full) stop({ why: full, pause: false });
+      };
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base), spent });
     } catch (error) {
       result = { reports: [], finalText: '', error: message(error) };
+    } finally {
+      clearTimeout(timer);
     }
 
     this.active.delete(ticket.id);
+    // Tokens are counted whatever became of the turn, so no restart or stop gets around a limit.
+    if (result.usage) {
+      ticket.usage = { input: (ticket.usage?.input ?? 0) + result.usage.input, output: (ticket.usage?.output ?? 0) + result.usage.output };
+      charge(this.state, this.day(), tokens(result.usage));
+    }
     // Shutting down: leave the ticket marked running so the next start recovers it.
-    if (this.stopping) return;
+    if (this.stopping) return void this.save();
 
     ticket.running = false;
     if (result.sessionId) {
       ticket.sessionId = result.sessionId;
       ticket.sessionRoute = result.route;
     }
-    if (result.usage) {
-      ticket.usage = { input: (ticket.usage?.input ?? 0) + result.usage.input, output: (ticket.usage?.output ?? 0) + result.usage.output };
-    }
     for (const report of result.reports) applyReport(this.state, ticket.id, report);
-    if (!result.reports.some((report) => report.kind !== 'progress')) {
+    const reported = result.reports.some((report) => report.kind !== 'progress');
+    if (halt && !reported) {
+      // Not a failure of the work: it picks up where it stopped, once it may run again.
+      interrupt(this.state, ticket.id, halt.why);
+      if (halt.pause) this.pause(ticket, halt.why);
+    } else if (!reported) {
       const said = result.finalText ? ` Its last words: ${result.finalText.slice(0, 500)}` : '';
       const summary = result.error ?? `the worker ended its turn without reporting.${said}`;
       applyReport(this.state, ticket.id, { kind: 'failed', summary, at: new Date().toISOString() });
     }
+    // A ticket that is out of tokens says so now, rather than when the next event fails to wake it.
+    const over = this.overTicket(ticket);
+    if (over) this.pause(ticket, over);
     this.save();
-    this.log(`${ticket.id}: turn ended (${ticket.reports.at(-1)?.kind ?? 'no report'})${result.route ? ` on ${result.route}` : ''}`);
+    const how = halt && !reported ? `stopped: ${halt.why}` : (ticket.reports.at(-1)?.kind ?? 'no report');
+    this.log(`${ticket.id}: turn ended (${how})${result.route ? ` on ${result.route}` : ''}`);
     await this.flush();
   }
 

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { renderStatus } from '../src/cli.ts';
 import type { Config } from '../src/config.ts';
+import type { Limits } from '../src/core/limits.ts';
 import type { Report } from '../src/core/model.ts';
 import { turnPrompt, type Executor, type Turn, type TurnResult } from '../src/executor/executor.ts';
 import { requestStop, Runtime, statePath } from '../src/runtime.ts';
@@ -13,12 +14,13 @@ import { run } from '../src/process.ts';
 import { LocalSource } from '../src/sources/local.ts';
 import { loadState } from '../src/store.ts';
 
-function setup(prepare?: string) {
+function setup(prepare?: string, limits: Partial<Limits> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'batman-'));
   const config: Config = {
     stateDir,
     concurrency: 2,
     pollSeconds: 1,
+    limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null, ...limits },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },
@@ -150,6 +152,98 @@ const comment = (over: Partial<GitHubItem> = {}): GitHubItem => ({
   html_url: 'https://github.test/acme/app/issues/12#issuecomment-7',
   issue_url: 'https://api.github.test/repos/acme/app/issues/12',
   ...over,
+});
+
+test('a turn that runs past its time limit is stopped, and its ticket waits for a person', async () => {
+  const { config, local, replies } = setup(undefined, { turnMinutes: 0.0005 });
+  const executor = new Scripted(
+    async (turn) => {
+      await new Promise((resolve) => turn.signal.addEventListener('abort', resolve, { once: true }));
+      return { sessionId: 's1', error: 'aborted', usage: { input: 400, output: 20 } };
+    },
+    () => ({ sessionId: 's1', reports: [report('ready')] }),
+  );
+  const thread = local.ask('long job', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor });
+  await runtime.once();
+  assert.deepEqual(replies(), ['On it. Tracking this as T1.', 'T1 is paused: a turn ran for 0.0005 minutes, the limit for one turn. Reply here to let it continue.']);
+  assert.match(renderStatus(runtime.state), /Needs you\n {2}T1 {2}long job\n {6}Paused: a turn ran for 0\.0005 minutes, the limit for one turn\. Reply on its thread to let it continue\./);
+  assert.deepEqual(runtime.state.tickets.T1!.usage, { input: 400, output: 20 }, 'a stopped turn is still counted');
+
+  await runtime.once();
+  assert.equal(executor.turns.length, 1, 'nothing runs on paused work');
+
+  local.ask('keep going', 'alice', thread);
+  await runtime.once();
+  assert.deepEqual(executor.turns[1]!.inputs.map((input) => input.kind), ['recovery', 'followup']);
+  assert.equal(replies().at(-1), 'T1 is ready: done');
+});
+
+test('a ticket that uses up its tokens is stopped midway and paused; a reply lets it use as many again', async () => {
+  const { config, local, replies } = setup(undefined, { ticketTokens: 1000 });
+  const stopped: boolean[] = [];
+  const executor = new Scripted(
+    (turn) => {
+      turn.spent?.({ input: 500, output: 10 });
+      stopped.push(turn.signal.aborted);
+      turn.spent?.({ input: 1100, output: 100 });
+      stopped.push(turn.signal.aborted);
+      return { sessionId: 's1', usage: { input: 1100, output: 100 } };
+    },
+    (turn) => {
+      turn.spent?.({ input: 600, output: 0 });
+      stopped.push(turn.signal.aborted);
+      return { sessionId: 's1', usage: { input: 600, output: 0 }, reports: [report('waiting', { question: 'Which one?' })] };
+    },
+    // Under the limit while it ran, over it once the turn's final count is in.
+    () => ({ sessionId: 's1', usage: { input: 500, output: 0 }, reports: [report('waiting', { question: 'And then?' })] }),
+  );
+  const thread = local.ask('big job', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor });
+  await runtime.once();
+  assert.deepEqual(stopped, [false, true]);
+  assert.equal(replies().at(-1), 'T1 is paused: this work has used 1.2k tokens, and its limit is 1k. Reply here to let it continue.');
+
+  local.ask('go on', 'alice', thread);
+  await runtime.once();
+  assert.deepEqual(stopped, [false, true, false], 'the go-ahead counts its tokens afresh');
+  assert.equal(replies().at(-1), 'T1 needs an answer: Which one?');
+
+  local.ask('the first', 'alice', thread);
+  await runtime.once();
+  assert.deepEqual(replies().slice(-2), ['T1 needs an answer: And then?', 'T1 is paused: this work has used 1.1k tokens, and its limit is 1k. Reply here to let it continue.']);
+  assert.deepEqual(runtime.state.tickets.T1!.usage, { input: 2200, output: 100 });
+});
+
+test("when the day's tokens are used up, work stops with no ticket blamed and goes on the next day", async () => {
+  const { config, local, replies } = setup(undefined, { dailyTokens: 1000 });
+  config.concurrency = 1;
+  let now = new Date(2026, 0, 1, 23, 0);
+  const lines: string[] = [];
+  const executor = new Scripted(
+    (turn) => {
+      turn.spent?.({ input: 1200, output: 0 });
+      return { sessionId: 's1', error: turn.signal.aborted ? 'aborted' : undefined, usage: { input: 1200, output: 0 } };
+    },
+    () => ({ sessionId: 's1', reports: [report('ready')] }),
+    () => ({ reports: [report('ready')] }),
+  );
+  local.ask('job one', 'alice');
+  local.ask('job two', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor, log: (line) => lines.push(line), now: () => now });
+  await runtime.once();
+  await runtime.tick(true);
+  assert.equal(executor.turns.length, 1, 'the second ticket does not start');
+  assert.deepEqual(replies(), ['On it. Tracking this as T1.', 'On it. Tracking this as T2.'], 'nobody is asked to act');
+  assert.deepEqual(lines.filter((line) => line.includes('tomorrow')), ['all work today has used 1.2k tokens, and the limit for one day is 1k; no turn starts until tomorrow']);
+  assert.match(renderStatus(runtime.state, config.limits, now), /\nToday: 1\.2k of 1k tokens used\. Nothing more runs until tomorrow\.$/);
+
+  now = new Date(2026, 0, 2, 0, 5);
+  await runtime.once();
+  assert.equal(executor.turns.length, 3);
+  assert.deepEqual(executor.turns[1]!.inputs.map((input) => input.kind), ['recovery'], 'the stopped turn picks up where it was');
+  assert.deepEqual(replies().slice(-2), ['T1 is ready: done', 'T2 is ready: done']);
+  assert.match(renderStatus(runtime.state, config.limits, now), /\nToday: 0 of 1k tokens used\.$/);
 });
 
 test('GitHub items become triggers; own, old and bot messages are handled before the domain', () => {
