@@ -2,7 +2,7 @@
 // runtime persists the state after calling these.
 
 import { gate, isAllowed, type Policy } from './gate.ts';
-import { openPullRequests, origin, type Disposition, type EndReason, type Input, type PullRequest, type Report, type State, type Ticket, type Trigger } from './model.ts';
+import { openPullRequests, origin, tokens, type Disposition, type EndReason, type Input, type PullRequest, type Report, type State, type Ticket, type Trigger } from './model.ts';
 
 const STOP = /^(please\s+)?(stop|cancel|abort)(\s+(it|this|that|work|working|please))*[.!]?$/i;
 
@@ -53,16 +53,23 @@ function addInput(state: State, ticket: Ticket, kind: Input['kind'], from: strin
 function end(ticket: Ticket, reason: EndReason, now: string): void {
   ticket.state = 'ended';
   ticket.end = { reason, at: now };
+  delete ticket.held;
+}
+
+/** A person restarted paused or ended work: the pause lifts, and the ticket's token limit counts from here. */
+function restart(ticket: Ticket): void {
+  delete ticket.held;
+  ticket.budgetFrom = tokens(ticket.usage);
 }
 
 export function ticketsOn(state: State, thread: string): Ticket[] {
   return Object.values(state.tickets).filter((ticket) => ticket.threads.includes(thread));
 }
 
-/** Open tickets that have something to deliver and no turn running. */
+/** Open tickets that have something to deliver, no turn running, and no limit holding them. */
 export function pending(state: State): Ticket[] {
   return Object.values(state.tickets).filter(
-    (ticket) => ticket.state === 'open' && !ticket.running && ticket.inputs.some((input) => !input.delivered),
+    (ticket) => ticket.state === 'open' && !ticket.running && !ticket.held && ticket.inputs.some((input) => !input.delivered),
   );
 }
 
@@ -93,7 +100,11 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
 
   // Later discussion reaches the work without anyone addressing the agent again.
   if (open.length > 0) {
-    for (const ticket of open) addInput(state, ticket, 'followup', trigger.actor.id, trigger.text, now, trigger.id);
+    for (const ticket of open) {
+      // A person's message is the go-ahead that paused work waits for.
+      if (ticket.held) restart(ticket);
+      addInput(state, ticket, 'followup', trigger.actor.id, trigger.text, now, trigger.id);
+    }
     return record(state, trigger, 'followup', 'delivered to the open work on this thread', now, open.map((ticket) => ticket.id));
   }
 
@@ -102,6 +113,7 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
   if (ended && isAllowed(policy, ended.mandate.source, ended.mandate.actor)) {
     ended.state = 'open';
     delete ended.end;
+    restart(ended);
     addInput(state, ended, 'resume', trigger.actor.id, trigger.text, now, trigger.id);
     return record(state, trigger, 'resume', 'resumed the ended work on this thread', now, [ended.id]);
   }
@@ -245,6 +257,25 @@ export function stopTicket(state: State, ticketId: string, now = clock()): boole
   end(ticket, 'stopped', now);
   say(state, origin(ticket), `Stopped ${ticket.id}.`, now);
   return true;
+}
+
+/**
+ * A limit stopped a ticket's work. It stays open and says why, once; nothing
+ * runs on it until a person replies. Returns false if there was nothing to pause.
+ */
+export function hold(state: State, ticketId: string, reason: string, now = clock()): boolean {
+  const ticket = state.tickets[ticketId];
+  if (!ticket || ticket.state !== 'open' || ticket.held) return false;
+  ticket.held = { reason, at: now };
+  say(state, origin(ticket), `${ticket.id} is paused: ${reason}. Reply here to let it continue.`, now);
+  return true;
+}
+
+/** A turn was cut short from outside. The note makes the next turn pick the work up where it stopped. */
+export function interrupt(state: State, ticketId: string, why: string, now = clock()): void {
+  const ticket = state.tickets[ticketId];
+  if (!ticket || ticket.state !== 'open') return;
+  addInput(state, ticket, 'recovery', 'batman', `Your previous turn was stopped: ${why}. Check the state of your directory and continue.`, now);
 }
 
 /** After a restart: a turn that was running when the process died is delivered a note and runs again. */
