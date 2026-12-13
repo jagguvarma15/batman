@@ -51,6 +51,7 @@ export async function review(executor: Executor, job: Pick<Consult, 'dir' | 'sig
   const consulted = await executor
     .consult({
       ...where,
+      role: 'review',
       instructions: instructions(),
       prompt: reviewPrompt(request, said, diff, checks),
       answer: { name: 'verdict', description: 'Give your verdict on the change. Call this exactly once, when your review is complete.', shape },
