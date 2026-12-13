@@ -37,6 +37,7 @@ Without a config file, batman listens only to `batman ask`, allows only your OS 
 - **Model**: one real request to each configured provider, in which the model must call a tool. This catches an expired login, which stored credentials would not show, and a model that cannot call tools, which cannot work a ticket. One working provider is enough to start; the others are passed over until they recover.
 - **GitHub** (when configured): `gh` is logged in, and its account can see and push to the repository.
 - **Checkout** (when configured): it is a clone of that repository, and its `origin/HEAD` names the default branch.
+- **Sandbox** (unless turned off): a command run inside it can write its own directory, and cannot read or write beside it. See [The sandbox](#the-sandbox).
 
 Each failure comes with its fix. `--no-check` skips the checks.
 
@@ -86,6 +87,38 @@ Set one to `null` to remove it. Tokens count everything the model reads and writ
 - **A turn that reaches its time limit, or a ticket that uses up its tokens, is paused.** The turn is stopped where it is, and the thread is told once: `T1 is paused: ... Reply here to let it continue.` Nothing runs on the ticket until an allowed person replies there. A CI result does not wake it. The reply lets it run again, with its tokens counted from zero, and the worker is told its last turn was cut short.
 - **When the day's tokens are used up, everything waits for the next day.** Running turns stop, no turn starts, and no ticket is paused or blamed. The log and `batman status` say so. The stopped work picks up by itself the next day.
 - **A stopped turn is still counted.** So is a turn cut off by `batman stop` or by shutting batman down. The count is taken from each model response as it ends, not from the turn's total at the end.
+
+### The sandbox
+
+A worker's request comes from an issue, and the code it runs comes from a repository. Neither is trusted with your machine. Each worker is confined to its own ticket: its shell by the operating system (Seatbelt on macOS, bubblewrap on Linux), its file tools by batman. This is on by default.
+
+| | A worker can | A worker cannot |
+| --- | --- | --- |
+| Write | Its own directory, its commits in the checkout, a package cache the workers share, a temporary directory | Anything else. Nothing in your home directory, and not the checkout's git config or hooks, which git would run as you |
+| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, the `.env` next to the config, batman's state, and other tickets' directories |
+| Reach | GitHub, the npm and PyPI registries, and services on this machine | Every other host |
+| See in its environment | The variables of the shell that started batman | Provider keys, everything `.env` sets, and what the worker itself uses to reach its model |
+
+```json
+"sandbox": { "network": ["internal.example.com"], "deny": ["~/work/secrets"], "write": ["~/.cargo"] }
+```
+
+`network` adds hosts, `deny` adds places no worker may read, and `write` adds places its commands may write.
+
+- **The same confinement holds for commands batman runs on a worker's code**, such as the eval suite's checks. Otherwise a worker could write a test that batman then runs as you.
+- **It is proven at every start, not assumed.** The Sandbox check runs a command inside the sandbox that must be able to write its own directory and must fail to read or write beside it. If the machine cannot confine, batman refuses to start.
+- **A command cannot leave it.** A worker's request to run a command outside the sandbox is refused.
+- **Linux** needs `bubblewrap`, `socat` and `ripgrep` installed. The sandbox has been run on macOS only so far.
+- **`"sandbox": { "enabled": false }` turns it off.** Workers then run commands as you, and batman says so at every start.
+
+What it does not do:
+
+- **A worker can use your `gh` login.** It has to push and open pull requests, and the keychain is closed to it, so it is handed the login's token. It can do on GitHub what that account can. Give batman a GitHub account of its own, with a token limited to the repositories it works on, in `GH_TOKEN`.
+- **An allowed host can be sent anything a worker can read.** That includes GitHub. Add what matters to `sandbox.deny`.
+- **Variables exported in the shell that starts batman reach workers**, apart from provider keys. Start batman from a shell that holds nothing a worker should not see.
+- **Services listening on this machine are reachable**, because tests start servers and talk to them.
+- **On macOS, commands can talk to the system's certificate service.** `gh` cannot verify GitHub's certificate otherwise.
+- **Tools you add to `executor.allowedTools` are not confined by it.** `WebFetch`, for one, runs outside the sandbox and can reach any host. The default tools are all confined.
 
 ## Choosing where the model runs
 
@@ -250,14 +283,14 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 
 ## What to know before pointing it at a real repository
 
-- A worker runs commands as your OS user, with the tools in `executor.allowedTools` (Bash included by default). The allowed list is the boundary. Keep it short.
+- A worker runs commands as your OS user, inside [the sandbox](#the-sandbox), with the tools in `executor.allowedTools` (Bash included by default). Read what the sandbox does not do before you start.
 - Only allowed people's messages and reviews reach a worker. This is stricter than the reference design, which delivers every message on a subscribed thread as context.
-- `disallowedTools` guards against mistakes; it is not a sandbox. A worker with Bash can still reach anything your user can.
-- Provider keys are kept out of a worker's environment (see [the model router](#the-model-router)), but a worker can still read files your user can, including a `.env` file. Keep keys you would not hand a worker out of its reach.
+- `disallowedTools` guards against mistakes; it is not the sandbox.
+- Provider keys never reach a worker: requests go through [the model router](#the-model-router), which holds them, and the `.env` file is closed to workers. Nothing else `.env` sets reaches a worker either, except `GH_TOKEN` and `GITHUB_TOKEN`.
 
 ## Not built yet
 
-Proactive work from written rules (with an observe-only mode first), a sandboxed shell, a chat Source, and a web panel.
+Proactive work from written rules (with an observe-only mode first), a chat Source, and a web panel.
 
 ## Development
 
@@ -265,4 +298,4 @@ Proactive work from written rules (with an observe-only mode first), a sandboxed
 npm run check
 ```
 
-runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26.
+runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `BATMAN_TEST_SANDBOX=1` is set.
