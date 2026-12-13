@@ -8,6 +8,7 @@ import { Router, type Failure } from '../router/server.ts';
 import { sessionSettings, type Sandbox } from '../sandbox.ts';
 import { Calls } from './calls.ts';
 import { guardHooks } from './guards.ts';
+import { offered, type Effort, type Seat } from './roles.ts';
 import { turnPrompt, type Consult, type Consulted, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
 import { Cooldowns, runWithFailover, type Attempt } from './failover.ts';
 import { Meter } from './meter.ts';
@@ -20,6 +21,10 @@ export interface ClaudeOptions {
   allowedTools: string[];
   disallowedTools: string[];
   cooldownSeconds: number;
+  /** How hard the worker's model should think. */
+  effort?: Effort;
+  /** Where the sessions that are not a ticket's work run. Without one, they run where the work does. */
+  seats?: Partial<Record<Consult['role'], Seat>>;
   /** What work in a ticket's directory is confined to. Without it a worker runs commands as the user, unconfined. */
   sandbox?: (dir: string) => Sandbox | undefined;
   env?: Record<string, string | undefined>;
@@ -33,6 +38,9 @@ const withheld = (route: Route, secrets: string[]) => [...new Set([...secrets, .
 const READ_ONLY = ['Read', 'Glob', 'Grep'];
 
 const REPORT_TOOL = 'mcp__batman__report';
+const REMEMBER_TOOL = 'mcp__batman__remember';
+/** The most lessons one turn may record. */
+const MOST_NOTES = 5;
 const READY_TOOL = 'mcp__batman__ready';
 
 /** What Claude Code says when its own provider, rather than the work, is the problem. */
@@ -61,6 +69,7 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 export class ClaudeExecutor implements Executor {
   private options: ClaudeOptions;
   private instructions: string;
+  private explorer: string;
   private router = new Router();
   private cooldowns: Cooldowns;
 
@@ -68,6 +77,7 @@ export class ClaudeExecutor implements Executor {
     this.options = options;
     this.cooldowns = new Cooldowns(options.cooldownSeconds);
     this.instructions = readFileSync(join(import.meta.dirname, '../../prompts/worker.md'), 'utf8');
+    this.explorer = readFileSync(join(import.meta.dirname, '../../prompts/explorer.md'), 'utf8');
   }
 
   async close(): Promise<void> {
@@ -92,8 +102,17 @@ export class ClaudeExecutor implements Executor {
     return route.docs ? `See ${route.docs}` : '';
   }
 
+  /** Every place a session may run, each once. */
+  private everywhere(): Route[] {
+    const all = [...this.options.routes, ...(this.options.seats?.review?.routes ?? []), ...(this.options.seats?.survey?.routes ?? [])];
+    return all.filter((route, index) => all.findIndex((other) => other.name === route.name && other.model === route.model) === index);
+  }
+
   probes(): Probe[] {
-    return this.options.routes.map((route) => ({ name: `Model (${route.name})`, run: () => this.probe(route) }));
+    const routes = this.everywhere();
+    // A provider used with two models is named with each.
+    const label = (route: Route) => (routes.filter((other) => other.name === route.name).length > 1 ? `${route.name} · ${route.model}` : route.name);
+    return routes.map((route) => ({ name: `Model (${label(route)})`, run: () => this.probe(route) }));
   }
 
   /**
@@ -178,10 +197,11 @@ export class ClaudeExecutor implements Executor {
    */
   async consult(job: Consult): Promise<Consulted> {
     let answer: unknown;
+    const seat = this.options.seats?.[job.role] ?? { routes: this.options.routes, effort: this.options.effort };
     const result = await runWithFailover(
-      this.options.routes,
+      seat.routes,
       async (route) => {
-        const tried = await this.ask(job, route);
+        const tried = await this.ask(job, route, seat.effort);
         if (tried.answer !== undefined) answer = tried.answer;
         return tried.attempt;
       },
@@ -192,7 +212,7 @@ export class ClaudeExecutor implements Executor {
   }
 
   /** One try at a consultation on one provider. */
-  private async ask(job: Consult, route: Route): Promise<{ attempt: Attempt; answer?: unknown }> {
+  private async ask(job: Consult, route: Route, effort?: Effort): Promise<{ attempt: Attempt; answer?: unknown }> {
     if (route.missing.length) return { attempt: { result: { reports: [], finalText: '' }, failure: `not set: ${route.missing.join(', ')}` } };
     let answer: unknown;
     const respond = tool(job.answer.name, job.answer.description, job.answer.shape, async (args) => {
@@ -216,6 +236,7 @@ export class ClaudeExecutor implements Executor {
           cwd: job.dir,
           model: route.model,
           systemPrompt: job.instructions,
+          ...(effort && { effort }),
           // Nothing that writes or runs: the session can only read and answer.
           tools: READ_ONLY,
           mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [respond] }) },
@@ -279,6 +300,22 @@ export class ClaudeExecutor implements Executor {
       },
     );
 
+    const notes: string[] = [];
+    const remember = tool(
+      'remember',
+      'Record one lesson about this repository that would have saved you time, for whoever works here next. Not about this ticket. It is used only after a person has merged the work it came from.',
+      { note: z.string().describe('One or two sentences, true of the repository whatever the task: how something is built or tested, a trap, a convention that is not written down.') },
+      async (args) => {
+        if (notes.length < MOST_NOTES) notes.push(args.note.slice(0, 400));
+        return { content: [{ type: 'text', text: notes.length < MOST_NOTES ? 'Noted.' : 'Noted. That is the most one turn may record.' }] };
+      },
+    );
+    const allowed = this.options.allowedTools;
+    // The worker hands its searching to a reader on the provider's small model, and keeps its own context for the work.
+    const explore = allowed.includes('Agent')
+      ? { explore: { description: 'Finds things out in the repository: where something is, how something works, what uses what. Give it a question; it reads and searches, and replies with conclusions and the places that prove them.', prompt: this.explorer, tools: READ_ONLY, model: 'haiku' } }
+      : undefined;
+
     const line = await this.open(route);
     const box = this.options.sandbox?.(turn.dir);
     const abortController = new AbortController();
@@ -300,8 +337,12 @@ export class ClaudeExecutor implements Executor {
           cwd: turn.dir,
           model: route.model,
           systemPrompt: { type: 'preset', preset: 'claude_code', append: this.instructions },
-          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report] }) },
-          allowedTools: [...this.options.allowedTools, REPORT_TOOL],
+          ...(this.options.effort && { effort: this.options.effort }),
+          // Only what it may use is offered. A tool offered and then denied costs tokens on every request.
+          tools: offered(allowed),
+          ...(explore && { agents: explore }),
+          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report, remember] }) },
+          allowedTools: [...allowed, REPORT_TOOL, REMEMBER_TOOL],
           disallowedTools: this.options.disallowedTools,
           // Nobody is at a keyboard: a tool that is not on the list is denied, never asked about.
           permissionMode: 'dontAsk',
@@ -337,7 +378,7 @@ export class ClaudeExecutor implements Executor {
     // A turn that was cut short has no final count, so it is charged what its responses reported.
     const counted = meter.total();
     if (!usage && counted.input + counted.output > 0) usage = counted;
-    const result: TurnResult = { sessionId, reports, finalText, error, usage, model: route.model };
+    const result: TurnResult = { sessionId, reports, finalText, error, usage, model: route.model, ...(notes.length > 0 && { notes }) };
     // Stopped from outside: neither the provider nor the work failed.
     if (turn.signal.aborted || error === undefined) return { result };
     const routed = line.failure();
