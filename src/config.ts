@@ -5,6 +5,21 @@ import { parseEnv } from 'node:util';
 import { z } from 'zod';
 
 /** What the config may set for one model provider. Keys never go here; they live in the environment. */
+const effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
+
+/** One kind of session: where it runs and how hard it thinks. Anything left out is as for every session. */
+const role = z
+  .object({
+    use: z
+      .union([z.string(), z.array(z.string()).min(1)])
+      .transform((use) => (Array.isArray(use) ? use : [use]))
+      .optional(),
+    /** The model for the first of its providers. */
+    model: z.string().optional(),
+    effort: effort.optional(),
+  })
+  .strict();
+
 const settings = z
   .object({
     model: z.string().optional(),
@@ -31,6 +46,14 @@ const schema = z.object({
       ticketTokens: z.number().int().positive().nullable().default(20_000_000),
       /** Tokens all tickets together may use in one day. Once used up, nothing runs until the next day. */
       dailyTokens: z.number().int().positive().nullable().default(200_000_000),
+    })
+    .strict()
+    .prefault({}),
+  /** What batman learns about the repository it works on. */
+  knowledge: z
+    .object({
+      /** Learn the repository before the first ticket, when nothing is known of it yet. */
+      auto: z.boolean().default(true),
     })
     .strict()
     .prefault({}),
@@ -73,6 +96,11 @@ const schema = z.object({
       settings: z.record(z.string(), settings).default({}),
       /** How long a provider that failed is passed over before it is tried again. */
       cooldownSeconds: z.number().min(0).default(300),
+      /**
+       * A model of its own for a kind of session: work does a ticket, review
+       * judges it before a person is told, survey learns a repository.
+       */
+      roles: z.object({ work: role.optional(), review: role.optional(), survey: role.optional() }).strict().default({}),
     })
     .prefault({}),
   executor: z
@@ -81,8 +109,13 @@ const schema = z.object({
       model: z.string().optional(),
       /** Shell command run once before a ticket's first turn, in the work root. Typically creates the checkout. */
       prepare: z.string().optional(),
+      /**
+       * Shell commands run in a ticket's fresh directory before its first turn, such as "npm ci",
+       * so the worker can build and test at once. Without this, the learned setup is used.
+       */
+      setup: z.array(z.string().min(1)).optional(),
       /** The only tools a worker may use; anything else is denied without asking. */
-      allowedTools: z.array(z.string()).default(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash']),
+      allowedTools: z.array(z.string()).default(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'Agent']),
       /** Denied even when allowedTools would allow them. A guard against mistakes, not a sandbox. */
       disallowedTools: z
         .array(z.string())
@@ -172,7 +205,8 @@ export function exampleConfig(): string {
       limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
       proof: { checks: [], review: true, rounds: 3, checkMinutes: 15 },
       sandbox: { enabled: true, network: [], deny: [], write: [] },
-      models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } } },
+      knowledge: { auto: true },
+      models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } }, roles: { survey: { effort: 'low' } } },
       sources: {
         local: { allow: [userInfo().username] },
         github: { repo: 'OWNER/REPO', mention: '@batman', allow: ['your-github-login'], checkout: '../path/to/a/clone' },
