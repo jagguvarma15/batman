@@ -138,10 +138,22 @@ test('a .env file fills in what is unset and never overrides the shell', () => {
   const dir = mkdtempSync(join(tmpdir(), 'batman-env-'));
   writeFileSync(join(dir, '.env'), '# keys\nOPENAI_API_KEY=from-file\nGEMINI_API_KEY="quoted value"\nEMPTY=\n');
   const env: Record<string, string | undefined> = { OPENAI_API_KEY: 'from-shell' };
-  loadEnv(join(dir, '.env'), env);
+  const names = loadEnv(join(dir, '.env'), env);
   assert.equal(env.OPENAI_API_KEY, 'from-shell');
   assert.equal(env.GEMINI_API_KEY, 'quoted value');
-  loadEnv(join(dir, 'missing.env'), env);
+  assert.deepEqual(names.sort(), ['EMPTY', 'GEMINI_API_KEY', 'OPENAI_API_KEY'], 'every name the file sets, whether or not the shell had it');
+  assert.deepEqual(loadEnv(join(dir, 'missing.env'), env), []);
+});
+
+test('nothing .env sets reaches a worker, whatever it is called, except a GitHub token', () => {
+  const secrets = secretsOf(providers, ['DATABASE_URL', 'GH_TOKEN', 'GITHUB_TOKEN']);
+  assert.ok(secrets.includes('DATABASE_URL') && !secrets.includes('GH_TOKEN') && !secrets.includes('GITHUB_TOKEN'));
+  const env = { PATH: '/bin', DATABASE_URL: 'postgres://production', GH_TOKEN: 'for-pushes', OPENAI_API_KEY: 'key' };
+  const worker = workerEnv(resolveRoute('ollama', providers.ollama!), env, secrets, { baseUrl: 'http://127.0.0.1:1', token: 't' });
+  assert.equal(worker.DATABASE_URL, undefined);
+  assert.equal(worker.OPENAI_API_KEY, undefined);
+  assert.equal(worker.GH_TOKEN, 'for-pushes');
+  assert.equal(worker.PATH, '/bin');
 });
 
 test('a definition next to the config replaces the built-in one, and a broken one is named', () => {
