@@ -33,6 +33,8 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
       const detail = (err.trim() || out.trim()).slice(-500);
       reject(new ProcessError([command, ...args.slice(0, 2)].join(' '), detail));
     });
+    // A program may exit without reading its input. That is judged by its exit code, not as a failure to write.
+    child.stdin.on('error', () => {});
     child.stdin.end(options.stdin ?? '');
   });
 }
