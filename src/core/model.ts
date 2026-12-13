@@ -69,7 +69,7 @@ export interface Report {
 /** Context delivered to a Ticket's Executor. */
 export interface Input {
   id: string;
-  kind: 'request' | 'followup' | 'resume' | 'recovery';
+  kind: 'request' | 'followup' | 'resume' | 'recovery' | 'proof';
   from: string;
   text: string;
   at: string;
@@ -123,6 +123,12 @@ export interface Ticket {
   held?: { reason: string; at: string };
   /** The tokens already used when a person last restarted the work. The ticket's limit counts from here. */
   budgetFrom?: number;
+  /** The commit its directory started from. What differs from it is the work to be proven. */
+  base?: string;
+  /** How many times in a row its work was sent back for failing its proof. */
+  proofRounds?: number;
+  /** Names the change that last passed its proof, so the same change is not proven twice. */
+  proven?: string;
   running: boolean;
   createdAt: string;
 }
