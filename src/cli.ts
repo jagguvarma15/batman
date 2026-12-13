@@ -5,6 +5,9 @@ import { parseArgs } from 'node:util';
 import { CONFIG_FILE, configDir, exampleConfig, loadConfig, loadEnv, type Config } from './config.ts';
 import { compact, dayOf, usedOn, type Limits } from './core/limits.ts';
 import { openPullRequests, stage, type Stage, type State, type Ticket } from './core/model.ts';
+import { runSuite } from './eval/run.ts';
+import { renderComparison, renderResults, type Results } from './eval/score.ts';
+import { BUILT_IN_TASKS, loadTasks } from './eval/suite.ts';
 import { ClaudeExecutor } from './executor/claude.ts';
 import type { Executor } from './executor/executor.ts';
 import { checksFor, preflight } from './preflight.ts';
@@ -14,6 +17,7 @@ import { GitHubSource } from './sources/github.ts';
 import { LocalSource } from './sources/local.ts';
 import type { Source } from './sources/source.ts';
 import { loadState } from './store.ts';
+import { renderStats, renderTrace, span, Trace } from './trace.ts';
 
 const USAGE = `batman: a proactive coding agent
 
@@ -28,8 +32,15 @@ const USAGE = `batman: a proactive coding agent
   batman ask <request>              ask for work from the command line
       --thread <name>               continue an existing conversation
   batman status                     what needs you, and what is in progress
+  batman show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
+  batman stats                      how each model has done across all tickets
   batman log                        what happened to each incoming message
   batman stop <ticket>              stop a ticket
+  batman eval                       run the eval tasks and score the results
+      --task <name>                 run one task; repeat the flag for several
+      --repeat <n>                  run each task n times
+      --tasks <dir>                 use your own tasks instead of the built-in ones
+      --compare <a.json> <b.json>   show what changed between two earlier runs
 
   --config <path>                   use another config file
 
@@ -142,6 +153,10 @@ export async function main(argv: string[]): Promise<void> {
       'no-check': { type: 'boolean' },
       provider: { type: 'string' },
       model: { type: 'string' },
+      task: { type: 'string', multiple: true },
+      repeat: { type: 'string' },
+      tasks: { type: 'string' },
+      compare: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -220,6 +235,50 @@ export async function main(argv: string[]): Promise<void> {
     }
     case 'status':
       return void console.log(renderStatus(loadState(statePath(config.stateDir)), config.limits));
+    case 'show': {
+      const state = loadState(statePath(config.stateDir));
+      const ticket = state.tickets[rest[0]?.toUpperCase() ?? ''];
+      if (!ticket) throw new Error(`Name a ticket: batman show T1. Known: ${Object.keys(state.tickets).join(', ') || 'none yet'}`);
+      return void console.log(renderTrace(ticket, new Trace(config.stateDir).read(ticket.id)));
+    }
+    case 'stats': {
+      const trace = new Trace(config.stateDir);
+      return void console.log(renderStats(trace.tickets().map((id) => trace.read(id))));
+    }
+    case 'eval': {
+      const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Results;
+      if (values.compare) {
+        const [before, after] = rest;
+        if (!before || !after) throw new Error('Name two result files: batman eval --compare before.json after.json');
+        return void console.log(renderComparison(read(before), read(after)));
+      }
+      const all = loadTasks(values.tasks ?? BUILT_IN_TASKS);
+      const wanted = values.task ?? [];
+      const unknown = wanted.filter((name) => !all.some((task) => task.name === name));
+      if (unknown.length) throw new Error(`No eval task named ${unknown.join(', ')}. Known: ${all.map((task) => task.name).join(', ')}`);
+      const tasks = wanted.length ? all.filter((task) => wanted.includes(task.name)) : all;
+      const repeat = Math.max(1, Number(values.repeat ?? 1) || 1);
+      const at = new Date().toISOString();
+      const stamp = at.slice(0, 19).replaceAll(':', '-');
+      const dir = join(config.stateDir, 'evals', stamp);
+      const worker = executor();
+      try {
+        // Only the model matters here: an eval never touches GitHub.
+        await ready({ ...config, sources: {} }, worker, values['no-check']);
+        console.log(`Running ${tasks.length} task${tasks.length === 1 ? '' : 's'}${repeat > 1 ? `, ${repeat} times each` : ''}. Each keeps its work in ${dir}\n`);
+        const scores = await runSuite(tasks, { config, executor: worker, dir }, repeat, (score) =>
+          console.log(`  ${score.pass ? 'pass' : 'FAIL'}  ${score.task}  (${score.outcome}, ${span(score.ms)})`),
+        );
+        const models = config.models.use.map((name) => [name, config.models.settings[name]?.model ?? providers[name]?.model].filter(Boolean).join(' · '));
+        const results: Results = { at, models, scores };
+        writeFileSync(`${dir}.json`, `${JSON.stringify(results, null, 2)}\n`);
+        console.log(`\n${renderResults(results)}\n\nSaved to ${dir}.json`);
+        if (scores.some((score) => !score.pass)) process.exitCode = 1;
+      } finally {
+        await worker.close();
+      }
+      return;
+    }
     case 'log': {
       const state = loadState(statePath(config.stateDir));
       for (const item of state.dispositions.slice(-30)) {

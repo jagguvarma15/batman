@@ -1,0 +1,5 @@
+{
+  "title": "Fix a crash from a report, with no test to point at it",
+  "request": "python3 total.py data/sales.csv crashes with a TypeError. Fix it so it prints the total.",
+  "expect": "ready"
+}

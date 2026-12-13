@@ -1,0 +1,5 @@
+{
+  "title": "Fix a bug that a failing test points at",
+  "request": "The slug tests are failing. Please fix it.",
+  "expect": "ready"
+}

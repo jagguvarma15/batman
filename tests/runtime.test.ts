@@ -13,6 +13,7 @@ import { GitHubSource, MARKER, pullRequestTriggers, toTrigger, type GitHubItem, 
 import { run } from '../src/process.ts';
 import { LocalSource } from '../src/sources/local.ts';
 import { loadState } from '../src/store.ts';
+import { Trace } from '../src/trace.ts';
 
 function setup(prepare?: string, limits: Partial<Limits> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'batman-'));
@@ -55,7 +56,10 @@ const report = (kind: Report['kind'], extra: Partial<Report> = {}): Report => ({
 test('a request runs to a result, and a later message resumes the same session', async () => {
   const { stateDir, config, local, replies } = setup('mkdir "$BATMAN_DIR" && echo "$BATMAN_TICKET" > "$BATMAN_DIR/prepared"');
   const executor = new Scripted(
-    () => ({ sessionId: 's1', reports: [report('progress'), report('ready', { summary: 'Added the page.' })] }),
+    (turn) => {
+      turn.called?.({ name: 'Bash', input: 'npm test', ok: true, ms: 3 });
+      return { sessionId: 's1', route: 'scripted', usage: { input: 10, output: 2 }, reports: [report('progress'), report('ready', { summary: 'Added the page.' })] };
+    },
     () => ({ sessionId: 's1', reports: [report('dropped')] }),
   );
   const thread = local.ask('add a status page', 'alice');
@@ -63,6 +67,9 @@ test('a request runs to a result, and a later message resumes the same session',
   await new Runtime({ config, sources: [local], executor }).once();
 
   assert.equal(executor.turns.length, 1, 'only the allowed sender started work');
+  const traced = new Trace(stateDir).read('T1');
+  assert.deepEqual(traced.map((event) => event.kind), ['start', 'tool', 'end']);
+  assert.deepEqual({ ...traced[2], at: '', ms: 0 }, { at: '', kind: 'end', outcome: 'ready', ms: 0, route: 'scripted', usage: { input: 10, output: 2 } });
   assert.equal(readFileSync(join(executor.turns[0]!.dir, 'prepared'), 'utf8').trim(), 'T1');
   assert.match(executor.prompts[0]!, /Ticket T1: add a status page/);
   assert.deepEqual(replies(), ['On it. Tracking this as T1.', 'T1 is ready: Added the page.']);
@@ -155,7 +162,7 @@ const comment = (over: Partial<GitHubItem> = {}): GitHubItem => ({
 });
 
 test('a turn that runs past its time limit is stopped, and its ticket waits for a person', async () => {
-  const { config, local, replies } = setup(undefined, { turnMinutes: 0.0005 });
+  const { config, local, replies, stateDir } = setup(undefined, { turnMinutes: 0.0005 });
   const executor = new Scripted(
     async (turn) => {
       await new Promise((resolve) => turn.signal.addEventListener('abort', resolve, { once: true }));
@@ -169,6 +176,7 @@ test('a turn that runs past its time limit is stopped, and its ticket waits for 
   assert.deepEqual(replies(), ['On it. Tracking this as T1.', 'T1 is paused: a turn ran for 0.0005 minutes, the limit for one turn. Reply here to let it continue.']);
   assert.match(renderStatus(runtime.state), /Needs you\n {2}T1 {2}long job\n {6}Paused: a turn ran for 0\.0005 minutes, the limit for one turn\. Reply on its thread to let it continue\./);
   assert.deepEqual(runtime.state.tickets.T1!.usage, { input: 400, output: 20 }, 'a stopped turn is still counted');
+  assert.deepEqual(new Trace(stateDir).read('T1').map((event) => event.kind), ['start', 'stop', 'end'], 'the trace says a limit stopped it');
 
   await runtime.once();
   assert.equal(executor.turns.length, 1, 'nothing runs on paused work');

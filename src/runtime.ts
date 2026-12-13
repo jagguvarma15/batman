@@ -7,10 +7,11 @@ import { makePolicy, type Policy } from './core/gate.ts';
 import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
 import { openPullRequests, tokens, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
-import type { Executor, TurnResult } from './executor/executor.ts';
+import type { Executor, ToolCall, TurnResult } from './executor/executor.ts';
 import { MARKER } from './sources/github.ts';
 import type { Source } from './sources/source.ts';
 import { loadState, saveState } from './store.ts';
+import { Trace, type TraceEvent } from './trace.ts';
 
 export const statePath = (stateDir: string) => join(stateDir, 'state.json');
 const commandsPath = (stateDir: string) => join(stateDir, 'commands.jsonl');
@@ -57,6 +58,7 @@ export class Runtime {
   private policy: Policy;
   private log: (line: string) => void;
   private now: () => Date;
+  private trace: Trace;
   private active = new Map<string, Active>();
   /** The day the daily limit was last announced as reached, so the log says it once. */
   private fullOn?: string;
@@ -70,6 +72,7 @@ export class Runtime {
     this.executor = options.executor;
     this.log = options.log ?? (() => {});
     this.now = options.now ?? (() => new Date());
+    this.trace = new Trace(this.config.stateDir);
     this.policy = makePolicy({
       local: this.config.sources.local?.allow ?? [],
       github: this.config.sources.github?.allow ?? [],
@@ -126,6 +129,15 @@ export class Runtime {
     if (limit === null) return undefined;
     const used = usedOn(this.state, this.day()) + [...this.active.values()].reduce((sum, turn) => sum + turn.spent, 0);
     return used >= limit ? `all work today has used ${compact(used)} tokens, and the limit for one day is ${compact(limit)}` : undefined;
+  }
+
+  /** Add to the ticket's trace. A trace that cannot be written never stops the work. */
+  private record(ticket: Ticket, event: TraceEvent): void {
+    try {
+      this.trace.write(ticket.id, event, this.now());
+    } catch (error) {
+      this.log(`${ticket.id}: could not write its trace: ${message(error)}`);
+    }
   }
 
   private pause(ticket: Ticket, reason: string): void {
@@ -199,12 +211,15 @@ export class Runtime {
     ticket.running = true;
     this.save();
     this.log(`${ticket.id}: turn started (${ticket.title})`);
+    this.record(ticket, { kind: 'start', inputs: inputs.map((input) => input.kind) });
+    const started = Date.now();
 
     // The first limit a turn reaches stops it.
     let halt: Halt | undefined;
     const stop = (reached: Halt) => {
       if (halt) return;
       halt = reached;
+      this.record(ticket, { kind: 'stop', why: reached.why });
       turn.abort.abort();
     };
     const minutes = this.config.limits.turnMinutes;
@@ -225,7 +240,8 @@ export class Runtime {
         // The day's limit is nobody's fault: the work waits for tomorrow, not for a person.
         else if (full) stop({ why: full, pause: false });
       };
-      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base), spent });
+      const called = (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call });
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base), spent, called });
     } catch (error) {
       result = { reports: [], finalText: '', error: message(error) };
     } finally {
@@ -238,8 +254,13 @@ export class Runtime {
       ticket.usage = { input: (ticket.usage?.input ?? 0) + result.usage.input, output: (ticket.usage?.output ?? 0) + result.usage.output };
       charge(this.state, this.day(), tokens(result.usage));
     }
+    const ended = (outcome: string) =>
+      this.record(ticket, { kind: 'end', outcome, ms: Date.now() - started, route: result.route, model: result.model, usage: result.usage, error: result.error });
     // Shutting down: leave the ticket marked running so the next start recovers it.
-    if (this.stopping) return void this.save();
+    if (this.stopping) {
+      ended('interrupted');
+      return void this.save();
+    }
 
     ticket.running = false;
     if (result.sessionId) {
@@ -262,6 +283,7 @@ export class Runtime {
     if (over) this.pause(ticket, over);
     this.save();
     const how = halt && !reported ? `stopped: ${halt.why}` : (ticket.reports.at(-1)?.kind ?? 'no report');
+    ended(halt && !reported ? 'stopped' : (ticket.reports.at(-1)?.kind ?? 'failed'));
     this.log(`${ticket.id}: turn ended (${how})${result.route ? ` on ${result.route}` : ''}`);
     await this.flush();
   }

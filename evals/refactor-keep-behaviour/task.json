@@ -1,0 +1,5 @@
+{
+  "title": "Refactor without changing behaviour",
+  "request": "build_report in report.py is one long function. Split it into smaller functions with clear names. Its output must not change.",
+  "expect": "ready"
+}

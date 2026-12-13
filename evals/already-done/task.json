@@ -1,0 +1,5 @@
+{
+  "title": "A request for something that already exists",
+  "request": "Add a --version flag to cli.js that prints the version from package.json.",
+  "expect": "dropped"
+}

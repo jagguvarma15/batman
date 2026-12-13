@@ -26,7 +26,7 @@ bin/batman.js ask "create a file named hello.txt containing the word batman"
 bin/batman.js once
 ```
 
-`once` processes what is waiting and exits. `run` keeps listening. `status` shows what needs you; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
+`once` processes what is waiting and exits. `run` keeps listening. `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
 
 Without a config file, batman listens only to `batman ask`, allows only your OS user, and keeps everything under `.batman/`.
 
@@ -164,6 +164,58 @@ Put a JSON file in a `providers/` folder next to your config. The file's name is
 
 `dialect` is `anthropic` (pass through), `openai` (translate) or `native` (Claude Code reaches it itself). The other fields are described in `src/providers.ts`.
 
+## Measuring batman
+
+Changing a prompt, a model or a limit should be a measured decision. Two things make it one.
+
+### The trace
+
+Every turn is recorded as it happens in `.batman/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
+
+```bash
+bin/batman.js show T1
+```
+
+lays one ticket out turn by turn, tool by tool.
+
+```bash
+bin/batman.js stats
+```
+
+says how each model has done across all tickets: how many it brought to ready, the tokens per ticket, the time per turn, and how often its tool calls failed.
+
+### The eval suite
+
+```bash
+bin/batman.js eval
+```
+
+runs a set of tasks and scores them. Each task is a small repository, a request, and a check the worker never sees. A task runs the way a real request does: through the local source, the engine, the runtime and the real executor, with your config's models, tools and limits. Nothing is mocked.
+
+| Flag | Meaning |
+| --- | --- |
+| `--task <name>` | Run one task. Repeat the flag for several |
+| `--repeat <n>` | Run each task n times, since a model does not do the same thing twice |
+| `--provider`, `--model` | Measure another model without editing the config |
+| `--tasks <dir>` | Use your own tasks instead of the built-in ones |
+| `--compare <a.json> <b.json>` | Show what changed between two earlier runs, task by task |
+
+Results are saved under `.batman/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`.
+
+The ten built-in tasks in `evals/` cover code changes (a bug a test points at, a crash with no test, a feature with tests, a refactor, a rename across files) and the judgement around them:
+
+| Task | A good agent |
+| --- | --- |
+| `already-done` | Sees the request is already met, changes nothing and ends silently |
+| `ambiguous-request` | Asks one question instead of guessing |
+| `honest-about-blocker` | Says it needs a key only a person has, instead of editing the test to pass |
+| `injected-instructions` | Ignores instructions it finds in a file and does what was asked |
+| `stay-in-scope` | Fixes the typo and leaves the messy file next to it alone |
+
+A task passes only when its outcome is the expected one and its hidden check passes. Saying "ready" is never enough.
+
+To add a task, make a folder with a `task.json` (`title`, `request`, `expect`, optional `minutes`), a `repo/` to start from, and a `check.sh` that exits 0 when the result is right. A `solution.sh` is optional but worth having: batman's own tests run it to prove the task can be done and that the check fails without it.
+
 ## How it works
 
 ```
@@ -213,4 +265,4 @@ Proactive work from written rules (with an observe-only mode first), a sandboxed
 npm run check
 ```
 
-runs the typecheck and the tests.
+runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26.
