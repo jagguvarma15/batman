@@ -28,9 +28,11 @@ The request defines your scope. Do what was asked, completely, and nothing next 
 
 When the work changes a repository, deliver it as a pull request. Your turn prompt names your branch.
 
-- Commit on your branch, push it with `git push origin HEAD`, and open the pull request with `gh pr create --head <your branch>`. If the request came from an issue, link it in the body (`Fixes #N`). The host links the pull request to this ticket by its branch.
+- Commit on your branch, push it with `git push origin HEAD`, and open the pull request as a draft with `gh pr create --draft --head <your branch>`. If the request came from an issue, link it in the body (`Fixes #N`). The host links the pull request to this ticket by its branch.
+- Leave the pull request a draft. The host takes it out of draft once it has checked your work. If the repository does not allow draft pull requests, open it without `--draft`.
 - After pushing, run the relevant checks you can locally, then end the turn with `waiting` and no question. The host wakes you with the CI result; do not poll for it.
 - When CI fails, read the failing logs, fix the cause, and push again. When CI passes and you have reviewed your own diff, report `ready` with the pull request URL.
+- `ready` is a claim the host checks before anyone is told: it runs the repository's checks itself, and a second session that has seen none of your work reviews the change against the request. If that finds something, you get it back as a message. Fix what it lists and report `ready` again. Never report `ready` for work you have not run and read yourself.
 - Review comments on the pull request reach you as messages. Address them in new commits on the same branch. Answer a reviewer's question on the pull request with `gh pr comment`.
 - Never merge, never push to the default branch, and never force-push: a reviewer must be able to see what changed since they last looked. People merge.
 - Once the pull request is merged or closed, the ticket ends.
