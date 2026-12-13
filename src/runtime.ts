@@ -2,12 +2,15 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Config } from './config.ts';
-import { applyReport, hold, interrupt, intake, linkPullRequests, pending, recover, stopTicket } from './core/engine.ts';
+import { applyReport, disprove, hold, interrupt, intake, linkPullRequests, pending, proven, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
 import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
-import { openPullRequests, tokens, type State, type Ticket, type Usage } from './core/model.ts';
+import { openPullRequests, tokens, type Report, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
 import type { Executor, ToolCall, TurnResult } from './executor/executor.ts';
+import { execIn } from './proof/checks.ts';
+import { prove, type Proof } from './proof/prover.ts';
+import { confined, sandboxFor, type Confine } from './sandbox.ts';
 import { MARKER } from './sources/github.ts';
 import type { Source } from './sources/source.ts';
 import { loadState, saveState } from './store.ts';
@@ -29,6 +32,10 @@ export interface RuntimeOptions {
   log?: (line: string) => void;
   /** The clock the limits read. */
   now?: () => Date;
+  /** The values of batman's own keys. One of them in a worker's change blocks it. */
+  known?: string[];
+  /** How a command is run inside a ticket's confinement. */
+  confine?: Confine;
 }
 
 /** A turn in flight. */
@@ -45,6 +52,14 @@ interface Halt {
   pause: boolean;
 }
 
+const plus = (a?: Usage, b?: Usage): Usage | undefined => (a || b ? { input: (a?.input ?? 0) + (b?.input ?? 0), output: (a?.output ?? 0) + (b?.output ?? 0) } : undefined);
+
+/** The report a turn ended on, when that report says the work is ready. It is the worker's claim, not yet a fact. */
+const claimOf = (reports: Report[]) => {
+  const last = reports.filter((report) => report.kind !== 'progress').at(-1);
+  return last?.kind === 'ready' ? last : undefined;
+};
+
 /**
  * The loop that joins the parts: poll the Sources, pass each Trigger through
  * the engine, run a turn for every Ticket with something to deliver, and
@@ -58,6 +73,8 @@ export class Runtime {
   private policy: Policy;
   private log: (line: string) => void;
   private now: () => Date;
+  private known: string[];
+  private confine: Confine;
   private trace: Trace;
   private active = new Map<string, Active>();
   /** The day the daily limit was last announced as reached, so the log says it once. */
@@ -72,6 +89,8 @@ export class Runtime {
     this.executor = options.executor;
     this.log = options.log ?? (() => {});
     this.now = options.now ?? (() => new Date());
+    this.known = options.known ?? [];
+    this.confine = options.confine ?? confined;
     this.trace = new Trace(this.config.stateDir);
     this.policy = makePolicy({
       local: this.config.sources.local?.allow ?? [],
@@ -226,6 +245,9 @@ export class Runtime {
     let timer: NodeJS.Timeout | undefined;
 
     let result: TurnResult;
+    // What batman itself established about a claim of ready. `judged` says the question was settled, either way.
+    let proof: Proof | undefined;
+    let judged = false;
     try {
       const { dir, base } = await this.prepare(ticket);
       if (minutes !== null) {
@@ -242,6 +264,12 @@ export class Runtime {
       };
       const called = (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call });
       result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base), spent, called });
+      const claim = claimOf(result.reports);
+      if (claim && !signal.aborted) {
+        const worked = result.usage;
+        proof = await this.prove(ticket, dir, base && `origin/${base}`, claim, signal, (usage) => spent(plus(worked, usage)!));
+        judged = !signal.aborted;
+      }
     } catch (error) {
       result = { reports: [], finalText: '', error: message(error) };
     } finally {
@@ -250,12 +278,14 @@ export class Runtime {
 
     this.active.delete(ticket.id);
     // Tokens are counted whatever became of the turn, so no restart or stop gets around a limit.
-    if (result.usage) {
-      ticket.usage = { input: (ticket.usage?.input ?? 0) + result.usage.input, output: (ticket.usage?.output ?? 0) + result.usage.output };
-      charge(this.state, this.day(), tokens(result.usage));
+    // A review is work on the ticket like any other, and is counted with it.
+    const usage = plus(result.usage, proof?.usage);
+    if (usage) {
+      ticket.usage = plus(ticket.usage, usage);
+      charge(this.state, this.day(), tokens(usage));
     }
     const ended = (outcome: string) =>
-      this.record(ticket, { kind: 'end', outcome, ms: Date.now() - started, route: result.route, model: result.model, usage: result.usage, error: result.error });
+      this.record(ticket, { kind: 'end', outcome, ms: Date.now() - started, route: result.route, model: result.model, usage, error: result.error });
     // Shutting down: leave the ticket marked running so the next start recovers it.
     if (this.stopping) {
       ended('interrupted');
@@ -267,8 +297,18 @@ export class Runtime {
       ticket.sessionId = result.sessionId;
       ticket.sessionRoute = result.route;
     }
-    for (const report of result.reports) applyReport(this.state, ticket.id, report);
-    const reported = result.reports.some((report) => report.kind !== 'progress');
+    // A claim of ready reaches a person only once it is proven. Until then it is held back.
+    const claim = claimOf(result.reports);
+    const reports = result.reports.filter((report) => report !== claim);
+    let sentBack = false;
+    if (claim && judged && proof && !proof.pass) {
+      for (const report of reports) applyReport(this.state, ticket.id, report);
+      sentBack = disprove(this.state, ticket.id, proof.findings.join('\n\n'), this.config.proof.rounds, claim.url);
+    } else {
+      if (claim && judged) reports.push(await this.accept(ticket, claim, proof));
+      for (const report of reports) applyReport(this.state, ticket.id, report);
+    }
+    const reported = sentBack || reports.some((report) => report.kind !== 'progress') || (claim !== undefined && judged);
     if (halt && !reported) {
       // Not a failure of the work: it picks up where it stopped, once it may run again.
       interrupt(this.state, ticket.id, halt.why);
@@ -282,10 +322,60 @@ export class Runtime {
     const over = this.overTicket(ticket);
     if (over) this.pause(ticket, over);
     this.save();
-    const how = halt && !reported ? `stopped: ${halt.why}` : (ticket.reports.at(-1)?.kind ?? 'no report');
-    ended(halt && !reported ? 'stopped' : (ticket.reports.at(-1)?.kind ?? 'failed'));
+    const last = sentBack ? 'unproven' : ticket.reports.at(-1)?.kind;
+    const how = halt && !reported ? `stopped: ${halt.why}` : (last ?? 'no report');
+    ended(halt && !reported ? 'stopped' : (last ?? 'failed'));
     this.log(`${ticket.id}: turn ended (${how})${result.route ? ` on ${result.route}` : ''}`);
     await this.flush();
+  }
+
+  /**
+   * Establish whether work the worker called ready is ready. Whatever goes
+   * wrong in the checking itself is said in the result, never thrown: a fault
+   * in batman must not turn finished work into failed work.
+   */
+  private async prove(ticket: Ticket, dir: string, upstream: string | undefined, claim: Report, signal: AbortSignal, spent: (usage: Usage) => void): Promise<Proof | undefined> {
+    const started = Date.now();
+    const round = (ticket.proofRounds ?? 0) + 1;
+    let proof: Proof | undefined;
+    try {
+      const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume');
+      proof = await prove(this.config.proof, this.executor, {
+        dir,
+        exec: execIn(dir, sandboxFor(dir, this.config), this.confine),
+        base: ticket.base,
+        upstream,
+        proven: ticket.proven,
+        request: asked.map((input) => input.text).join('\n\n'),
+        said: claim.summary,
+        known: this.known,
+        signal,
+        spent,
+        called: (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call, name: `review:${call.name}` }),
+      });
+    } catch (error) {
+      this.log(`${ticket.id}: its work could not be checked: ${message(error)}`);
+      proof = { pass: true, checked: [`batman could not check this work: ${message(error)}.`], findings: [], failed: [], digest: '' };
+    }
+    if (proof && !signal.aborted) {
+      this.record(ticket, { kind: 'proof', pass: proof.pass, round, failed: proof.failed, ms: Date.now() - started, usage: proof.usage });
+      this.log(`${ticket.id}: proof ${proof.pass ? 'passed' : `failed (${proof.failed.join('; ')})`}`);
+    }
+    return proof;
+  }
+
+  /** The claim of ready, as a person will read it: with what was checked, and with its pull request out of draft. */
+  private async accept(ticket: Ticket, claim: Report, proof?: Proof): Promise<Report> {
+    proven(this.state, ticket.id, proof?.digest || undefined);
+    const lines = [claim.summary];
+    if (proof?.checked.length) lines.push(`Checked: ${proof.checked.join(' ')}`);
+    const source = this.sources.find((candidate) => candidate.name === ticket.source);
+    try {
+      await source?.promote?.(ticket.branch);
+    } catch (error) {
+      lines.push(`Its pull request is still a draft: batman could not mark it ready (${message(error)}).`);
+    }
+    return { ...claim, summary: lines.join('\n') };
   }
 
   /**
@@ -317,6 +407,8 @@ export class Runtime {
       await (exists ? git('worktree', 'add', dir, ticket.branch) : git('worktree', 'add', '-b', ticket.branch, dir, `origin/${base}`));
     }
     mkdirSync(dir, { recursive: true });
+    // Where the work starts. What differs from it later is the work to be proven.
+    ticket.base = await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD']).then((sha) => sha.trim() || undefined, () => undefined);
     return { dir, base };
   }
 
