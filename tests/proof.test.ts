@@ -212,8 +212,9 @@ function setup(proof: Partial<Config['proof']> = {}, limits: Partial<Limits> = {
     limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null, ...limits },
     home: stateDir,
     sandbox: { enabled: false, network: [], deny: [], write: [] },
+    knowledge: { auto: true },
     proof: { checks: [], review: true, rounds: 3, checkMinutes: 1, ...proof },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
+    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare: REPO },
     sources: { local: { allow: ['alice'] } },
   };
