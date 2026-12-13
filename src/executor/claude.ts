@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Report } from '../core/model.ts';
 import { describe, upstreamOf, workerEnv, type Route } from '../providers.ts';
 import { Router, type Failure } from '../router/server.ts';
+import { Calls } from './calls.ts';
 import { turnPrompt, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
 import { Cooldowns, runWithFailover, type Attempt } from './failover.ts';
 import { Meter } from './meter.ts';
@@ -195,6 +196,7 @@ export class ClaudeExecutor implements Executor {
     let error: string | undefined;
     let usage: TurnResult['usage'];
     const meter = new Meter();
+    const calls = new Calls();
     try {
       const stream = query({
         // A session new to this provider has seen nothing, so it gets the whole history.
@@ -220,6 +222,7 @@ export class ClaudeExecutor implements Executor {
       for await (const message of stream) {
         if ('session_id' in message && message.session_id) sessionId = message.session_id;
         if (meter.read(message)) turn.spent?.(meter.total());
+        for (const call of calls.read(message)) turn.called?.(call);
         if (message.type !== 'result') continue;
         const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = message.usage;
         usage = { input: input_tokens + cache_read_input_tokens + cache_creation_input_tokens, output: output_tokens };
@@ -237,7 +240,7 @@ export class ClaudeExecutor implements Executor {
     // A turn that was cut short has no final count, so it is charged what its responses reported.
     const counted = meter.total();
     if (!usage && counted.input + counted.output > 0) usage = counted;
-    const result: TurnResult = { sessionId, reports, finalText, error, usage };
+    const result: TurnResult = { sessionId, reports, finalText, error, usage, model: route.model };
     // Stopped from outside: neither the provider nor the work failed.
     if (turn.signal.aborted || error === undefined) return { result };
     const routed = line.failure();
