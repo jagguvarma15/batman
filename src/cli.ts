@@ -51,11 +51,11 @@ BATMAN_PROVIDER and BATMAN_MODEL override the config for one run.
 
 const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
 
-function buildRuntime(config: Config, executor: Executor): Runtime {
+function buildRuntime(config: Config, executor: Executor, known: string[]): Runtime {
   const sources: Source[] = [];
   if (config.sources.local) sources.push(new LocalSource(config.stateDir));
   if (config.sources.github) sources.push(new GitHubSource(config.sources.github, config.pollSeconds));
-  return new Runtime({ config, sources, executor, log });
+  return new Runtime({ config, sources, executor, log, known });
 }
 
 /** Every model provider, whether it is in use, and what it still needs before it can be tried. */
@@ -178,12 +178,15 @@ export async function main(argv: string[]): Promise<void> {
   const config = loadConfig(values.config, { ...process.env, ...overrides });
   // A definition next to the config replaces the built-in one of the same name.
   const providers = loadProviders([BUILT_IN, join(home, 'providers')]);
+  const secrets = secretsOf(providers, own);
+  // The values of batman's own keys. One of them in a worker's change blocks the change.
+  const known = secrets.flatMap((name) => process.env[name] ?? []);
   // Inside the sandbox the keychain is out of reach, so a worker gets the gh login's token to use GitHub with.
   const github = config.sandbox.enabled && config.sources.github ? await githubEnv() : {};
   const executor = () =>
     new ClaudeExecutor({
       routes: resolveRoutes(config.models, providers),
-      secrets: secretsOf(providers, own),
+      secrets,
       allowedTools: config.executor.allowedTools,
       disallowedTools: config.executor.disallowedTools,
       cooldownSeconds: config.models.cooldownSeconds,
@@ -215,7 +218,7 @@ export async function main(argv: string[]): Promise<void> {
         unconfined();
         await ready(config, worker, values['no-check']);
         unlock = lock(config.stateDir);
-        await buildRuntime(config, worker).run(abort.signal);
+        await buildRuntime(config, worker, known).run(abort.signal);
       } finally {
         unlock();
         await worker.close();
@@ -229,7 +232,7 @@ export async function main(argv: string[]): Promise<void> {
         unconfined();
         await ready(config, worker, values['no-check']);
         unlock = lock(config.stateDir);
-        await buildRuntime(config, worker).once();
+        await buildRuntime(config, worker, known).once();
       } finally {
         unlock();
         await worker.close();
