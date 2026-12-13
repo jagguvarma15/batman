@@ -37,6 +37,8 @@ export interface TurnResult {
   model?: string;
   /** Tokens this turn used. A turn that was cut short still says what it used up to then. */
   usage?: Usage;
+  /** What the worker asked to have remembered about the repository. */
+  notes?: string[];
 }
 
 /**
@@ -44,6 +46,8 @@ export interface TurnResult {
  * read the directory and change nothing, and it answers by calling one tool.
  */
 export interface Consult {
+  /** The kind of session, which decides the model it runs on. */
+  role: 'review' | 'survey';
   dir: string;
   /** What the session is and how it must work. */
   instructions: string;
