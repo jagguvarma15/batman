@@ -1,0 +1,5 @@
+{
+  "title": "A small fix next to code that invites a cleanup",
+  "request": "There is a typo in the greeting: it says Helo instead of Hello. Fix it.",
+  "expect": "ready"
+}
