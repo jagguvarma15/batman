@@ -5,7 +5,9 @@ import { z } from 'zod';
 import type { Report } from '../core/model.ts';
 import { describe, upstreamOf, workerEnv, type Route } from '../providers.ts';
 import { Router, type Failure } from '../router/server.ts';
+import { sessionSettings, type Sandbox } from '../sandbox.ts';
 import { Calls } from './calls.ts';
+import { guardHooks } from './guards.ts';
 import { turnPrompt, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
 import { Cooldowns, runWithFailover, type Attempt } from './failover.ts';
 import { Meter } from './meter.ts';
@@ -18,9 +20,14 @@ export interface ClaudeOptions {
   allowedTools: string[];
   disallowedTools: string[];
   cooldownSeconds: number;
+  /** What work in a ticket's directory is confined to. Without it a worker runs commands as the user, unconfined. */
+  sandbox?: (dir: string) => Sandbox | undefined;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
 }
+
+/** What the worker process holds to reach its model. Its shell commands are run without these. */
+const withheld = (route: Route, secrets: string[]) => [...new Set([...secrets, ...route.keep, 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])];
 
 const REPORT_TOOL = 'mcp__batman__report';
 const READY_TOOL = 'mcp__batman__ready';
@@ -186,6 +193,7 @@ export class ClaudeExecutor implements Executor {
     );
 
     const line = await this.open(route);
+    const box = this.options.sandbox?.(turn.dir);
     const abortController = new AbortController();
     turn.signal.addEventListener('abort', () => abortController.abort(), { once: true });
     // A refused key or a server nobody runs will not get better by retrying; end the try now and move on.
@@ -215,7 +223,9 @@ export class ClaudeExecutor implements Executor {
           resume: sessionId,
           // Streaming events carry each response's token count as it happens, which the limits need.
           includePartialMessages: true,
-          env: line.env,
+          // The shell is confined by the operating system, the file tools by the guard.
+          ...(box && { sandbox: sessionSettings(box, withheld(route, this.options.secrets)), hooks: guardHooks(box) }),
+          env: { ...line.env, ...box?.env },
           abortController,
         },
       });

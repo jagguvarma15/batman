@@ -66,7 +66,9 @@ const solver = worker(async (turn) => {
 
 function options(executor: Executor) {
   const dir = mkdtempSync(join(tmpdir(), 'batman-evalrun-'));
-  return { config: loadConfig(join(dir, 'none.json'), {}), executor, dir };
+  const config = loadConfig(join(dir, 'none.json'), {});
+  // Where the sandbox is built in, the hidden checks run confined, as they do for a real worker.
+  return { config: { ...config, sandbox: { ...config.sandbox, enabled: process.platform === 'darwin' } }, executor, dir };
 }
 
 test('a task is run through the real runtime and judged by its hidden check', async () => {

@@ -11,6 +11,8 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
     concurrency: 1,
     pollSeconds: 1,
     limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null },
+    home: '/tmp/none',
+    sandbox: { enabled: false, network: [], deny: [], write: [] },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: {

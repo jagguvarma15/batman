@@ -22,6 +22,8 @@ function setup(prepare?: string, limits: Partial<Limits> = {}) {
     concurrency: 2,
     pollSeconds: 1,
     limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null, ...limits },
+    home: stateDir,
+    sandbox: { enabled: false, network: [], deny: [], write: [] },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },

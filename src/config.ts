@@ -34,6 +34,20 @@ const schema = z.object({
     })
     .strict()
     .prefault({}),
+  /** What a worker's commands and file tools are confined to. */
+  sandbox: z
+    .object({
+      /** Off means workers run commands as you, unconfined. batman says so at every start. */
+      enabled: z.boolean().default(true),
+      /** Hosts a worker's commands may reach, besides GitHub and the package registries. */
+      network: z.array(z.string()).default([]),
+      /** Paths no worker may read, besides the built-in credential stores, the .env file and batman's state. */
+      deny: z.array(z.string()).default([]),
+      /** Paths a worker's commands may write, besides its own directory and the package caches. */
+      write: z.array(z.string()).default([]),
+    })
+    .strict()
+    .prefault({}),
   /** Where the model runs. Each name is a definition in providers/. */
   models: z
     .object({
@@ -88,7 +102,10 @@ const schema = z.object({
     .default({ local: { allow: [userInfo().username] } }),
 });
 
-export type Config = z.infer<typeof schema>;
+export type Config = z.infer<typeof schema> & {
+  /** The directory the config file is in. Its .env holds the keys. */
+  home: string;
+};
 
 export const CONFIG_FILE = 'batman.config.json';
 
@@ -98,12 +115,15 @@ export const configDir = (path = CONFIG_FILE) => resolve(path, '..');
 /**
  * Read KEY=value lines from a .env file into the environment. A variable that
  * is already set keeps its value, so the shell always wins over the file.
+ * Returns the names the file sets: they are batman's own, and no worker is given them.
  */
-export function loadEnv(file: string, env: Record<string, string | undefined> = process.env): void {
-  if (!existsSync(file)) return;
-  for (const [name, value] of Object.entries(parseEnv(readFileSync(file, 'utf8')))) {
+export function loadEnv(file: string, env: Record<string, string | undefined> = process.env): string[] {
+  if (!existsSync(file)) return [];
+  const values = parseEnv(readFileSync(file, 'utf8'));
+  for (const [name, value] of Object.entries(values)) {
     if (env[name] === undefined) env[name] = value;
   }
+  return Object.keys(values);
 }
 
 export function loadConfig(path = CONFIG_FILE, env: Record<string, string | undefined> = process.env): Config {
@@ -121,6 +141,7 @@ export function loadConfig(path = CONFIG_FILE, env: Record<string, string | unde
   const github = config.sources.github;
   return {
     ...config,
+    home: here('.'),
     stateDir: here(config.stateDir),
     sources: { ...config.sources, github: github && { ...github, checkout: github.checkout && here(github.checkout) } },
   };
@@ -133,6 +154,7 @@ export function exampleConfig(): string {
       concurrency: 2,
       pollSeconds: 30,
       limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
+      sandbox: { enabled: true, network: [], deny: [], write: [] },
       models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } } },
       sources: {
         local: { allow: [userInfo().username] },

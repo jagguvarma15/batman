@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ProcessError, run } from '../process.ts';
+import { confined, type Sandbox } from '../sandbox.ts';
 
 /** How a turn can end, as the eval reads it. `question` is a `waiting` report that asks one. */
 const outcome = z.enum(['ready', 'dropped', 'question', 'blocked', 'failed']);
@@ -65,14 +66,20 @@ export function stageCommand(task: Task): string {
   ].join(' && ');
 }
 
-/** Run the task's hidden check on a result. Resolves with why it failed, or undefined when it passed. */
-export async function check(task: Task, dir: string): Promise<string | undefined> {
+/**
+ * Run the task's hidden check on a result. Resolves with why it failed, or
+ * undefined when it passed. A check runs what the worker wrote, so given the
+ * worker's confinement it runs inside it.
+ */
+export async function check(task: Task, dir: string, box?: Sandbox): Promise<string | undefined> {
   const script = join(task.dir, 'check.sh');
   if (!existsSync(script)) return undefined;
   // A check that runs `node --test` must judge for itself, even when batman's own tests are what started it.
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   try {
-    await run('sh', [script], { cwd: dir, env: { ...env, EVAL_TASK: task.dir }, timeoutMs: 120_000 });
+    const options = { cwd: dir, env: { ...env, EVAL_TASK: task.dir }, timeoutMs: 120_000 };
+    if (box) await confined(`sh ${quote(script)}`, box, options);
+    else await run('sh', [script], options);
     return undefined;
   } catch (error) {
     return error instanceof ProcessError ? error.detail || 'the check failed' : String(error);

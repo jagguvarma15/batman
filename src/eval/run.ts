@@ -4,6 +4,7 @@ import type { Config } from '../config.ts';
 import { tokens } from '../core/model.ts';
 import type { Executor } from '../executor/executor.ts';
 import { Runtime } from '../runtime.ts';
+import { sandboxFor } from '../sandbox.ts';
 import { LocalSource } from '../sources/local.ts';
 import { Trace } from '../trace.ts';
 import type { Score } from './score.ts';
@@ -58,7 +59,8 @@ export async function runTask(task: Task, options: EvalOptions, run = 1): Promis
     const said = ticket.held?.reason ?? last?.question ?? last?.summary;
     return { ...base, pass: false, why: `expected ${task.expect.join(' or ')}, got ${outcome}${said ? `: ${said.slice(0, 200)}` : ''}` };
   }
-  const why = await check(task, join(stateDir, 'work', ticket.name));
+  const dir = join(stateDir, 'work', ticket.name);
+  const why = await check(task, dir, sandboxFor(dir, config));
   return { ...base, pass: why === undefined, why: why && `the check failed: ${why.split('\n').at(-1)}` };
 }
 

@@ -28,7 +28,7 @@ The request defines your scope. Do what was asked, completely, and nothing next 
 
 When the work changes a repository, deliver it as a pull request. Your turn prompt names your branch.
 
-- Commit on your branch, push it, and open the pull request with `gh pr create`. If the request came from an issue, link it in the body (`Fixes #N`). The host links the pull request to this ticket by its branch.
+- Commit on your branch, push it with `git push origin HEAD`, and open the pull request with `gh pr create --head <your branch>`. If the request came from an issue, link it in the body (`Fixes #N`). The host links the pull request to this ticket by its branch.
 - After pushing, run the relevant checks you can locally, then end the turn with `waiting` and no question. The host wakes you with the CI result; do not poll for it.
 - When CI fails, read the failing logs, fix the cause, and push again. When CI passes and you have reviewed your own diff, report `ready` with the pull request URL.
 - Review comments on the pull request reach you as messages. Address them in new commits on the same branch. Answer a reviewer's question on the pull request with `gh pr comment`.

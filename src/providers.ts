@@ -151,12 +151,14 @@ export function resolveRoutes(
 }
 
 /** Every variable that holds a provider's key. None of them belongs in a worker's environment. */
-export function secretsOf(providers: Record<string, Definition>): string[] {
+export function secretsOf(providers: Record<string, Definition>, own: string[] = []): string[] {
   const names = Object.values(providers).flatMap((provider) => [
     ...(provider.keyEnv ? [provider.keyEnv] : []),
     ...(provider.dialect === 'native' ? [] : provider.requires),
   ]);
-  return [...new Set([...names, 'CLAUDE_CODE_OAUTH_TOKEN'])];
+  // What .env sets is batman's own, whatever it is called. Only a GitHub token is there for a worker's pushes.
+  const mine = own.filter((name) => name !== 'GH_TOKEN' && name !== 'GITHUB_TOKEN');
+  return [...new Set([...names, 'CLAUDE_CODE_OAUTH_TOKEN', ...mine])];
 }
 
 /** The route as the router sees it. Only routed providers have one. */
