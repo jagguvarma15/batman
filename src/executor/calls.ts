@@ -2,7 +2,7 @@ import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolCall } from './executor.ts';
 
 /** The part of a tool's input a person reads first: the command, the file, the pattern. */
-const TELLING = ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'description', 'kind', 'prompt', 'summary'];
+const TELLING = ['command', 'file_path', 'pattern', 'path', 'url', 'query', 'description', 'kind', 'prompt', 'summary', 'note'];
 
 /** A tool call's input in one short line, for the trace. */
 export function brief(input: unknown): string {
