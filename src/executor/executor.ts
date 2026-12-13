@@ -1,5 +1,14 @@
 import type { Input, Report, Ticket, Usage } from '../core/model.ts';
 
+/** One tool call a worker made. */
+export interface ToolCall {
+  name: string;
+  /** Its input in one short line: the command, the file, the pattern. */
+  input: string;
+  ok: boolean;
+  ms: number;
+}
+
 export interface Turn {
   ticket: Ticket;
   /** What to deliver this turn: everything so far on a first turn, only what is new afterwards. */
@@ -11,6 +20,8 @@ export interface Turn {
   facts: string[];
   /** Called as the turn goes, with the tokens it has used so far, so a limit can stop it midway. */
   spent?(usage: Usage): void;
+  /** Called after each tool call, for the trace. */
+  called?(call: ToolCall): void;
 }
 
 export interface TurnResult {
@@ -21,6 +32,8 @@ export interface TurnResult {
   error?: string;
   /** The model provider that served this turn, when one did. */
   route?: string;
+  /** The model it served the turn with. */
+  model?: string;
   /** Tokens this turn used. A turn that was cut short still says what it used up to then. */
   usage?: Usage;
 }
