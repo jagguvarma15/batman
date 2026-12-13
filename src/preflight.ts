@@ -1,6 +1,10 @@
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Config } from './config.ts';
 import type { Executor } from './executor/executor.ts';
 import { ProcessError, run } from './process.ts';
+import { confined, type Confine, type Sandbox } from './sandbox.ts';
 
 /** One thing batman needs before it starts. `run` resolves with a short detail, or rejects with the fix. */
 export interface Check {
@@ -37,10 +41,38 @@ export function repoOf(url: string): string | null {
 
 const detail = (error: unknown) => (error instanceof ProcessError ? error.detail : error instanceof Error ? error.message : String(error));
 
+/**
+ * Prove the sandbox confines on this machine, rather than trust that it does:
+ * a command inside it must be able to write its own directory, and must fail
+ * to read or write next to it.
+ */
+export async function sandboxProbe(confine: Confine = confined): Promise<string> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'batman-probe-')));
+  const dir = join(root, 'ticket');
+  const closed = join(root, 'closed');
+  mkdirSync(dir);
+  mkdirSync(closed);
+  writeFileSync(join(closed, 'secret'), 'not for workers');
+  const box: Sandbox = { dir, writable: [dir], locked: [], unreadable: [closed], readable: [], hosts: [], trust: false, env: {} };
+  const tries = (command: string) => confine(command, box, { timeoutMs: 30_000 }).then((out) => out.trim(), () => undefined);
+  try {
+    const wrote = await confine('echo confined > probe && cat probe', box, { timeoutMs: 30_000 }).catch((error) => {
+      throw new Error(`the sandbox could not run a command: ${detail(error)}. On Linux it needs bubblewrap, socat and ripgrep. To run workers unconfined instead, set sandbox.enabled to false.`);
+    });
+    if (wrote.trim() !== 'confined') throw new Error('a sandboxed command could not write its own directory.');
+    if ((await tries('cat ../closed/secret')) !== undefined) throw new Error('a sandboxed command read a file it must not. Do not run batman here until this is understood.');
+    if ((await tries('echo x > ../closed/written')) !== undefined || existsSync(join(closed, 'written'))) throw new Error('a sandboxed command wrote outside its directory. Do not run batman here until this is understood.');
+    return 'commands are confined to each ticket\'s directory';
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 /** The checks this configuration needs. */
-export function checksFor(config: Config, executor: Executor, runner: Runner = run): Check[] {
+export function checksFor(config: Config, executor: Executor, runner: Runner = run, confine: Confine = confined): Check[] {
   // One working model provider is enough to start; the others are passed over until they recover.
   const checks: Check[] = (executor.probes?.() ?? []).map((probe) => ({ ...probe, group: 'model' }));
+  if (config.sandbox.enabled) checks.push({ name: 'Sandbox', run: () => sandboxProbe(confine) });
 
   const github = config.sources.github;
   if (github) {
