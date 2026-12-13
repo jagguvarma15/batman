@@ -13,6 +13,7 @@ import type { Executor } from './executor/executor.ts';
 import { checksFor, preflight } from './preflight.ts';
 import { BUILT_IN, loadProviders, resolveRoute, resolveRoutes, secretsOf, type Definition } from './providers.ts';
 import { requestStop, Runtime, statePath } from './runtime.ts';
+import { githubEnv, sandboxFor } from './sandbox.ts';
 import { GitHubSource } from './sources/github.ts';
 import { LocalSource } from './sources/local.ts';
 import type { Source } from './sources/source.ts';
@@ -172,20 +173,27 @@ export async function main(argv: string[]): Promise<void> {
   }
 
   const home = configDir(values.config);
-  loadEnv(join(home, '.env'));
+  const own = loadEnv(join(home, '.env'));
   const overrides = { ...(values.provider && { BATMAN_PROVIDER: values.provider }), ...(values.model && { BATMAN_MODEL: values.model }) };
   const config = loadConfig(values.config, { ...process.env, ...overrides });
   // A definition next to the config replaces the built-in one of the same name.
   const providers = loadProviders([BUILT_IN, join(home, 'providers')]);
+  // Inside the sandbox the keychain is out of reach, so a worker gets the gh login's token to use GitHub with.
+  const github = config.sandbox.enabled && config.sources.github ? await githubEnv() : {};
   const executor = () =>
     new ClaudeExecutor({
       routes: resolveRoutes(config.models, providers),
-      secrets: secretsOf(providers),
+      secrets: secretsOf(providers, own),
       allowedTools: config.executor.allowedTools,
       disallowedTools: config.executor.disallowedTools,
       cooldownSeconds: config.models.cooldownSeconds,
+      sandbox: (dir) => sandboxFor(dir, config),
+      env: { ...process.env, ...github },
       log,
     });
+  const unconfined = () => {
+    if (!config.sandbox.enabled) log('the sandbox is off (sandbox.enabled is false): workers run commands as you, with nothing confining them');
+  };
   switch (command) {
     case 'providers':
       return void console.log(renderProviders(providers, config));
@@ -204,6 +212,7 @@ export async function main(argv: string[]): Promise<void> {
       for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => abort.abort());
       let unlock = () => {};
       try {
+        unconfined();
         await ready(config, worker, values['no-check']);
         unlock = lock(config.stateDir);
         await buildRuntime(config, worker).run(abort.signal);
@@ -217,6 +226,7 @@ export async function main(argv: string[]): Promise<void> {
       const worker = executor();
       let unlock = () => {};
       try {
+        unconfined();
         await ready(config, worker, values['no-check']);
         unlock = lock(config.stateDir);
         await buildRuntime(config, worker).once();
@@ -263,6 +273,7 @@ export async function main(argv: string[]): Promise<void> {
       const dir = join(config.stateDir, 'evals', stamp);
       const worker = executor();
       try {
+        unconfined();
         // Only the model matters here: an eval never touches GitHub.
         await ready({ ...config, sources: {} }, worker, values['no-check']);
         console.log(`Running ${tasks.length} task${tasks.length === 1 ? '' : 's'}${repeat > 1 ? `, ${repeat} times each` : ''}. Each keeps its work in ${dir}\n`);
