@@ -34,6 +34,20 @@ const schema = z.object({
     })
     .strict()
     .prefault({}),
+  /** What batman establishes for itself before a person is told work is ready. */
+  proof: z
+    .object({
+      /** Shell commands that must pass in the ticket's directory, such as "npm test". */
+      checks: z.array(z.string().min(1)).default([]),
+      /** Have a fresh session, which saw none of the work, review the change. */
+      review: z.boolean().default(true),
+      /** How many times in a row work may fail its proof before a person is told it is blocked. */
+      rounds: z.number().int().min(1).default(3),
+      /** How long one check command may run. */
+      checkMinutes: z.number().positive().default(15),
+    })
+    .strict()
+    .prefault({}),
   /** What a worker's commands and file tools are confined to. */
   sandbox: z
     .object({
@@ -74,6 +88,8 @@ const schema = z.object({
         .array(z.string())
         .default([
           'Bash(gh pr merge*)',
+          // Only the host takes a pull request out of draft, once the work is proven.
+          'Bash(gh pr ready*)',
           'Bash(git push --force*)',
           'Bash(git push -f*)',
           'Bash(git push origin main*)',
@@ -154,6 +170,7 @@ export function exampleConfig(): string {
       concurrency: 2,
       pollSeconds: 30,
       limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
+      proof: { checks: [], review: true, rounds: 3, checkMinutes: 15 },
       sandbox: { enabled: true, network: [], deny: [], write: [] },
       models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } } },
       sources: {
