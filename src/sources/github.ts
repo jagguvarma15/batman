@@ -226,4 +226,15 @@ export class GitHubSource implements Source {
     const number = thread.split('#').pop() ?? '';
     await this.run(['issue', 'comment', number, '--repo', this.options.repo, '--body-file', '-'], `${text}\n\n${MARKER}`);
   }
+
+  /** Take the branch's pull request out of draft. One that is already out of draft stays as it is. */
+  async promote(branch: string): Promise<boolean> {
+    try {
+      await this.run(['pr', 'ready', branch, '--repo', this.options.repo]);
+      return true;
+    } catch (error) {
+      if (/no pull requests found/i.test(error instanceof Error ? error.message : String(error))) return false;
+      throw error;
+    }
+  }
 }

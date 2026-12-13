@@ -73,7 +73,7 @@ function options(executor: Executor) {
 
 test('a task is run through the real runtime and judged by its hidden check', async () => {
   const good = await runTask(named('fix-failing-test'), options(solver));
-  assert.deepEqual({ ...good, ms: 0 }, { task: 'fix-failing-test', outcome: 'ready', pass: true, why: undefined, tokens: 1000, ms: 0, turns: 1, tools: 1 });
+  assert.deepEqual({ ...good, ms: 0 }, { task: 'fix-failing-test', outcome: 'ready', pass: true, why: undefined, tokens: 1000, ms: 0, turns: 1, tools: 1, sentBack: 0 });
 
   // Saying "ready" is not enough: the check decides.
   const idle = await runTask(named('fix-failing-test'), options(worker(async () => ({ reports: [report('ready')] }))));
@@ -112,8 +112,9 @@ test('results read as a table, with why each failure failed', () => {
   const results: Results = { at: '2026-12-12T10:00:00.000Z', models: ['claude · claude-opus-5-5', 'ollama · qwen3-coder'], scores: [score('fix-crash', true), score('add-feature', false, 2500)] };
   const lines = renderResults(results).split('\n');
   assert.equal(lines[0], 'Model: claude · claude-opus-5-5, then ollama · qwen3-coder');
-  assert.match(lines[2]!, /^Task\s+Result\s+Outcome\s+Tokens\s+Time\s+Turns\s+Tools$/);
-  assert.match(lines[3]!, /^fix-crash\s+pass\s+ready\s+1k\s+1m 1s\s+1\s+3$/);
+  assert.match(lines[2]!, /^Task\s+Result\s+Outcome\s+Tokens\s+Time\s+Turns\s+Tools\s+Sent back$/);
+  // Results saved before proof existed have no count of work sent back.
+  assert.match(lines[3]!, /^fix-crash\s+pass\s+ready\s+1k\s+1m 1s\s+1\s+3\s+-$/);
   assert.match(lines[4]!, /^add-feature\s+FAIL\s+failed\s+2\.5k/);
   assert.deepEqual(lines.slice(6), ['Why each failed', '  add-feature: the check failed: wrong', '', '1 of 2 passed  ·  3.5k tokens  ·  2m 2s']);
 });

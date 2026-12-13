@@ -272,6 +272,37 @@ export function hold(state: State, ticketId: string, reason: string, now = clock
 }
 
 /** A turn was cut short from outside. The note makes the next turn pick the work up where it stopped. */
+/**
+ * The worker said ready, and the proof of it failed. The work goes back to the
+ * worker with what was found, and no person hears of it. After `rounds` in a
+ * row the person is told it is blocked, with what still fails. Returns whether
+ * the worker gets another round.
+ */
+export function disprove(state: State, ticketId: string, findings: string, rounds: number, url?: string, now = clock()): boolean {
+  const ticket = state.tickets[ticketId];
+  if (!ticket || ticket.state !== 'open') return false;
+  const round = (ticket.proofRounds ?? 0) + 1;
+  if (round >= rounds) {
+    delete ticket.proofRounds;
+    const summary = `the work did not pass its checks after ${round} ${round === 1 ? 'try' : 'tries'}. Still failing:\n${findings}`;
+    applyReport(state, ticketId, { kind: 'blocked', summary, url, at: now }, now);
+    return false;
+  }
+  ticket.proofRounds = round;
+  ticket.reports.push({ kind: 'progress', summary: `Said ready, but the proof failed (round ${round} of ${rounds}).`, at: now });
+  const text = `You reported this work ready. Before anyone was told, it was checked, and it did not pass:\n\n${findings}\n\nFix what is listed, then report ready again. If a finding is wrong, say why in your report instead of working around it.`;
+  addInput(state, ticket, 'proof', 'batman', text, now);
+  return true;
+}
+
+/** The work passed its proof: the next failure starts counting from one. `digest` names the change that passed. */
+export function proven(state: State, ticketId: string, digest?: string): void {
+  const ticket = state.tickets[ticketId];
+  if (!ticket) return;
+  delete ticket.proofRounds;
+  if (digest) ticket.proven = digest;
+}
+
 export function interrupt(state: State, ticketId: string, why: string, now = clock()): void {
   const ticket = state.tickets[ticketId];
   if (!ticket || ticket.state !== 'open') return;

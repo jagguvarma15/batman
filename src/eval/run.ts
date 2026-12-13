@@ -53,6 +53,7 @@ export async function runTask(task: Task, options: EvalOptions, run = 1): Promis
     ms,
     turns: events.filter((event) => event.kind === 'end').length,
     tools: events.filter((event) => event.kind === 'tool').length,
+    sentBack: events.filter((event) => event.kind === 'proof' && !event.pass).length,
   };
   if (!ticket) return { ...base, pass: false, why: 'the request was not accepted' };
   if (!(task.expect as string[]).includes(outcome)) {

@@ -8,6 +8,8 @@ export type TraceEvent =
   /** A turn began, with these kinds of input. */
   | { kind: 'start'; inputs: string[] }
   | { kind: 'tool'; name: string; input: string; ok: boolean; ms: number }
+  /** batman checked work its worker called ready. `failed` names what did not pass. */
+  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage }
   /** A limit stopped the turn. */
   | { kind: 'stop'; why: string }
   /** A turn ended. `outcome` is what it reported, or how it was cut short. */
@@ -79,6 +81,7 @@ export function renderTrace(ticket: Ticket, events: Traced[]): string {
     const width = Math.max(4, ...turn.map((event) => (event.kind === 'tool' ? event.name.length : 0)));
     for (const event of turn) {
       if (event.kind === 'tool') out.push(`  ${event.ok ? ' ' : '✗'} ${event.name.padEnd(width)}  ${event.input}  (${span(event.ms)})`);
+      if (event.kind === 'proof') out.push(`  Proof ${event.pass ? 'passed' : `failed (round ${event.round}): ${event.failed.join('; ')}`}  (${span(event.ms)}${event.usage ? `, ${used(event.usage)}` : ''})`);
       if (event.kind === 'stop') out.push(`  Stopped: ${event.why}`);
       if (event.kind === 'end' && event.error) out.push(`  Error: ${event.error}`);
     }
@@ -91,18 +94,22 @@ const share = (part: number, whole: number) => (whole ? `${Math.round((100 * par
 
 /**
  * How each model has done, from every trace: how many tickets it brought to
- * ready, and what that cost. A ticket counts for the model that last worked it.
+ * ready, how often its work passed batman's proof the first time, and what
+ * that cost. A ticket counts for the model that last worked it.
  */
 export function renderStats(traces: Traced[][]): string {
-  const rows = new Map<string, { tickets: number; ready: number; turns: number[]; tokens: number[]; calls: number; failed: number }>();
+  const rows = new Map<string, { tickets: number; ready: number; proved: number; first: number; turns: number[]; tokens: number[]; calls: number; failed: number }>();
   for (const events of traces) {
     const ends = events.filter((event) => event.kind === 'end');
     const last = ends.at(-1);
     if (!last) continue;
-    const row = rows.get(served(last)) ?? { tickets: 0, ready: 0, turns: [], tokens: [], calls: 0, failed: 0 };
+    const row = rows.get(served(last)) ?? { tickets: 0, ready: 0, proved: 0, first: 0, turns: [], tokens: [], calls: 0, failed: 0 };
     rows.set(served(last), row);
     row.tickets += 1;
     if (ends.some((end) => end.outcome === 'ready')) row.ready += 1;
+    const proof = events.find((event) => event.kind === 'proof');
+    if (proof) row.proved += 1;
+    if (proof?.pass) row.first += 1;
     row.turns.push(...ends.map((end) => end.ms));
     row.tokens.push(ends.reduce((sum, end) => sum + tokens(end.usage), 0));
     const calls = events.filter((event) => event.kind === 'tool');
@@ -111,11 +118,12 @@ export function renderStats(traces: Traced[][]): string {
   }
   if (rows.size === 0) return 'No turn has run yet.';
   const table = [
-    ['Model', 'Tickets', 'Ready', 'Turns', 'Tokens/ticket', 'Time/turn', 'Tool errors'],
+    ['Model', 'Tickets', 'Ready', 'Proved first time', 'Turns', 'Tokens/ticket', 'Time/turn', 'Tool errors'],
     ...[...rows].map(([model, row]) => [
       model,
       String(row.tickets),
       share(row.ready, row.tickets),
+      share(row.first, row.proved),
       String(row.turns.length),
       compact(median(row.tokens)),
       span(median(row.turns)),

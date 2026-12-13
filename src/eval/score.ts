@@ -13,6 +13,8 @@ export interface Score {
   ms: number;
   turns: number;
   tools: number;
+  /** How many times batman sent the work back because it failed its proof. Absent in results from before proof existed. */
+  sentBack?: number;
 }
 
 /** One run of the suite. */
@@ -29,8 +31,8 @@ const passed = (scores: Score[]) => scores.filter((score) => score.pass).length;
 export function renderResults(results: Results): string {
   const { scores } = results;
   const table = [
-    ['Task', 'Result', 'Outcome', 'Tokens', 'Time', 'Turns', 'Tools'],
-    ...scores.map((score) => [score.task, score.pass ? 'pass' : 'FAIL', score.outcome, compact(score.tokens), span(score.ms), String(score.turns), String(score.tools)]),
+    ['Task', 'Result', 'Outcome', 'Tokens', 'Time', 'Turns', 'Tools', 'Sent back'],
+    ...scores.map((score) => [score.task, score.pass ? 'pass' : 'FAIL', score.outcome, compact(score.tokens), span(score.ms), String(score.turns), String(score.tools), String(score.sentBack ?? '-')]),
   ];
   const failures = scores.filter((score) => !score.pass && score.why).map((score) => `  ${score.task}: ${score.why}`);
   return [

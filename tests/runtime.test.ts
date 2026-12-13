@@ -24,6 +24,7 @@ function setup(prepare?: string, limits: Partial<Limits> = {}) {
     limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null, ...limits },
     home: stateDir,
     sandbox: { enabled: false, network: [], deny: [], write: [] },
+    proof: { checks: [], review: true, rounds: 3, checkMinutes: 15 },
     models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: { local: { allow: ['alice'] } },

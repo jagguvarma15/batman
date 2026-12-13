@@ -85,15 +85,17 @@ test('batman stats says how each model has done', () => {
       { kind: 'tool', name: 'Bash', input: 'npm test', ok: !failedCall, ms: 1 },
       { kind: 'end', outcome, ms, route: 'ollama', model, usage: { input, output: 0 } },
     ]);
+  const proof = (pass: boolean) => stamped([{ kind: 'proof', pass, round: 1, failed: pass ? [] : ['check: npm test'], ms: 5 }]);
   const text = renderStats([
-    [...turn('waiting', 'big', 1000, 60_000, true), ...turn('ready', 'big', 3000, 120_000)],
-    turn('failed', 'big', 9000, 180_000),
+    // Its first proof failed, so it did not prove first time, though it got to ready.
+    [...turn('waiting', 'big', 1000, 60_000, true), ...proof(false), ...turn('ready', 'big', 3000, 120_000), ...proof(true)],
+    [...turn('failed', 'big', 9000, 180_000), ...proof(true)],
     turn('ready', 'small', 500, 5000),
     stamped([{ kind: 'start', inputs: ['request'] }]),
   ]);
   const lines = text.split('\n');
-  assert.match(lines[0]!, /^Model\s+Tickets\s+Ready\s+Turns\s+Tokens\/ticket\s+Time\/turn\s+Tool errors$/);
-  assert.match(lines[1]!, /^ollama · big\s+2\s+50%\s+3\s+4k\s+2m 0s\s+33%$/);
-  assert.match(lines[2]!, /^ollama · small\s+1\s+100%\s+1\s+500\s+5s\s+0%$/);
+  assert.match(lines[0]!, /^Model\s+Tickets\s+Ready\s+Proved first time\s+Turns\s+Tokens\/ticket\s+Time\/turn\s+Tool errors$/);
+  assert.match(lines[1]!, /^ollama · big\s+2\s+50%\s+50%\s+3\s+4k\s+2m 0s\s+33%$/);
+  assert.match(lines[2]!, /^ollama · small\s+1\s+100%\s+-\s+1\s+500\s+5s\s+0%$/);
   assert.equal(renderStats([]), 'No turn has run yet.');
 });
