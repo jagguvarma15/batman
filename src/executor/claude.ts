@@ -8,7 +8,7 @@ import { Router, type Failure } from '../router/server.ts';
 import { sessionSettings, type Sandbox } from '../sandbox.ts';
 import { Calls } from './calls.ts';
 import { guardHooks } from './guards.ts';
-import { turnPrompt, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
+import { turnPrompt, type Consult, type Consulted, type Executor, type Probe, type Turn, type TurnResult } from './executor.ts';
 import { Cooldowns, runWithFailover, type Attempt } from './failover.ts';
 import { Meter } from './meter.ts';
 
@@ -28,6 +28,9 @@ export interface ClaudeOptions {
 
 /** What the worker process holds to reach its model. Its shell commands are run without these. */
 const withheld = (route: Route, secrets: string[]) => [...new Set([...secrets, ...route.keep, 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'])];
+
+/** What a consulted session may use: it reads, and nothing else. */
+const READ_ONLY = ['Read', 'Glob', 'Grep'];
 
 const REPORT_TOOL = 'mcp__batman__report';
 const READY_TOOL = 'mcp__batman__ready';
@@ -166,6 +169,90 @@ export class ClaudeExecutor implements Executor {
       signal: turn.signal,
       log: (line) => this.options.log?.(`${turn.ticket.id}: ${line}`),
     });
+  }
+
+  /**
+   * Put a question to a fresh session that can read the directory and change
+   * nothing: it has no shell and no tool that writes. It answers through the
+   * one tool the job names.
+   */
+  async consult(job: Consult): Promise<Consulted> {
+    let answer: unknown;
+    const result = await runWithFailover(
+      this.options.routes,
+      async (route) => {
+        const tried = await this.ask(job, route);
+        if (tried.answer !== undefined) answer = tried.answer;
+        return tried.attempt;
+      },
+      this.cooldowns,
+      { signal: job.signal, log: (line) => this.options.log?.(`${job.answer.name}: ${line}`) },
+    );
+    return { answer, error: result.error, route: result.route, model: result.model, usage: result.usage };
+  }
+
+  /** One try at a consultation on one provider. */
+  private async ask(job: Consult, route: Route): Promise<{ attempt: Attempt; answer?: unknown }> {
+    if (route.missing.length) return { attempt: { result: { reports: [], finalText: '' }, failure: `not set: ${route.missing.join(', ')}` } };
+    let answer: unknown;
+    const respond = tool(job.answer.name, job.answer.description, job.answer.shape, async (args) => {
+      answer ??= args;
+      return { content: [{ type: 'text', text: 'Recorded. End your turn now.' }] };
+    });
+    const line = await this.open(route);
+    const box = this.options.sandbox?.(job.dir);
+    const abortController = new AbortController();
+    job.signal.addEventListener('abort', () => abortController.abort(), { once: true });
+    line.onFatal(() => abortController.abort());
+
+    let error: string | undefined;
+    let usage: TurnResult['usage'];
+    const meter = new Meter();
+    const calls = new Calls();
+    try {
+      const stream = query({
+        prompt: job.prompt,
+        options: {
+          cwd: job.dir,
+          model: route.model,
+          systemPrompt: job.instructions,
+          // Nothing that writes or runs: the session can only read and answer.
+          tools: READ_ONLY,
+          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [respond] }) },
+          allowedTools: [...READ_ONLY, `mcp__batman__${job.answer.name}`],
+          permissionMode: 'dontAsk',
+          settingSources: [],
+          persistSession: false,
+          includePartialMessages: true,
+          ...(box && { sandbox: sessionSettings(box, withheld(route, this.options.secrets)), hooks: guardHooks(box) }),
+          env: { ...line.env, ...box?.env },
+          abortController,
+        },
+      });
+      for await (const message of stream) {
+        if (meter.read(message)) job.spent?.(meter.total());
+        for (const call of calls.read(message)) job.called?.(call);
+        if (message.type !== 'result') continue;
+        const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = message.usage;
+        usage = { input: input_tokens + cache_read_input_tokens + cache_creation_input_tokens, output: output_tokens };
+        if (message.subtype !== 'success') error = `the session ended with ${message.subtype}`;
+        else if (message.is_error) error = message.result;
+      }
+    } catch (thrown) {
+      error ??= reason(thrown);
+    } finally {
+      line.close();
+    }
+
+    const counted = meter.total();
+    if (!usage && counted.input + counted.output > 0) usage = counted;
+    // An answer given is an answer, whatever became of the session afterwards.
+    const result: TurnResult = { reports: [], finalText: '', error: answer === undefined ? error : undefined, usage, model: route.model };
+    if (answer !== undefined || job.signal.aborted || error === undefined) return { attempt: { result }, answer };
+    const routed = line.failure();
+    if (routed) return { attempt: { result: { ...result, error: routed.detail }, failure: `${routed.detail}. ${this.fix(route, routed)}`.trim() } };
+    if (route.dialect === 'native' && NATIVE_FAILURE.test(error)) return { attempt: { result, failure: `${error.replace(/\.$/, '')}. ${this.fix(route)}`.trim() } };
+    return { attempt: { result } };
   }
 
   /** One try at the turn on one provider. `resume` continues the ticket's session, which lives on this provider. */
