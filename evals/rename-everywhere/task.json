@@ -1,0 +1,5 @@
+{
+  "title": "A change that spans several files",
+  "request": "Rename the getUser function to findUser everywhere: its definition, its callers, the tests and the README.",
+  "expect": "ready"
+}
