@@ -34,7 +34,7 @@ Without a config file, batman listens only to `batman ask`, allows only your OS 
 
 `run` and `once` check their setup first. If anything fails, they refuse to start, so nobody is told "On it" by an agent that cannot work. `batman check` runs the same checks on their own:
 
-- **Model**: one real request to each configured provider, in which the model must call a tool. This catches an expired login, which stored credentials would not show, and a model that cannot call tools, which cannot work a ticket. One working provider is enough to start; the others are passed over until they recover.
+- **Model**: one real request to each configured provider and each model a role names, in which the model must call a tool. This catches an expired login, which stored credentials would not show, and a model that cannot call tools, which cannot work a ticket. One working provider is enough to start; the others are passed over until they recover.
 - **GitHub** (when configured): `gh` is logged in, and its account can see and push to the repository.
 - **Checkout** (when configured): it is a clone of that repository, and its `origin/HEAD` names the default branch.
 - **Sandbox** (unless turned off): a command run inside it can write its own directory, and cannot read or write beside it. See [The sandbox](#the-sandbox).
@@ -98,7 +98,7 @@ https://github.com/acme/app/pull/12
 - **A worker cannot promote its own work.** It opens its pull request as a draft, and `gh pr ready` is denied to it. batman takes the pull request out of draft when the proof passes.
 - **A review that cannot be had does not block the work, and is never passed off as one.** If the reviewing session fails twice, the message says `The change was not reviewed`, and why.
 - **The review counts toward the limits**, in time and in tokens. A change that has passed is not proven again until it changes.
-- **The reviewer is a model too.** It runs on the same providers as the worker. It catches what a fresh reader catches; it is not a guarantee. Set `proof.checks`: a test that fails is worth more than a review that passes.
+- **The reviewer is a model too.** It catches what a fresh reader catches; it is not a guarantee. Give it [a model of its own](#a-model-for-each-kind-of-session), different from the worker's. Set `proof.checks`: a test that fails is worth more than a review that passes.
 
 ### Limits
 
@@ -148,6 +148,45 @@ What it does not do:
 - **On macOS, commands can talk to the system's certificate service.** `gh` cannot verify GitHub's certificate otherwise.
 - **Tools you add to `executor.allowedTools` are not confined by it.** `WebFetch`, for one, runs outside the sandbox and can reach any host. The default tools are all confined.
 
+## What batman knows about a repository
+
+A worker that starts cold spends its first turn finding out how the repository is built and tested. batman finds that out once, checks it, and tells every worker.
+
+### Learning it
+
+```bash
+bin/batman.js learn
+```
+
+1. A read-only session surveys a fresh worktree of the default branch: the README, the manifests, the task files, the CI workflows. It answers with a summary, the layout, the setup commands, the check commands, the conventions and the hazards.
+2. **batman then runs every setup and check command it proposed, on that fresh worktree, inside [the sandbox](#the-sandbox), and keeps only the ones that pass.** A command the survey invented, or one a README planted, is thrown away, and `batman learn` shows it under "Proposed, but did not pass".
+3. The result is saved in `.batman/knowledge/repo.json`. Edit it by hand if you know better. `batman learn --show` prints it.
+
+With a GitHub checkout configured, this happens by itself before the first ticket, when nothing is known yet. `"knowledge": { "auto": false }` leaves it to you. `batman learn --dir <clone>` learns a repository that is not the configured checkout. A check that fails on the default branch as it stands is not kept, so learn from a branch that passes.
+
+What is learned is used three ways:
+
+- **Each turn starts with it**: the summary, layout, conventions and hazards.
+- **Each new ticket directory is set up with it.** The setup commands run before the first turn, so the worker can build and test at once. `executor.setup` in the config replaces them. If one fails, the worker is told, with the output.
+- **[Proof](#proof-before-ready) runs its checks** when `proof.checks` is empty.
+
+### Notes from past work
+
+A worker that learns something the hard way records it with its `remember` tool: one or two sentences, true of the repository whatever the task.
+
+```bash
+bin/batman.js notes
+```
+
+```
+N1  in use (T1 was merged)
+    The tests need TZ=UTC.
+N2  waiting for T4 to be merged
+    Generated files under src/gen must not be edited by hand.
+```
+
+**A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `batman notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
+
 ## Choosing where the model runs
 
 The worker is always the Claude Agent SDK: one agent loop, one set of tools, one set of rules. What changes is where its model requests go. Each destination is a **provider**, defined by one JSON file in [`providers/`](providers), and chosen in one place:
@@ -195,6 +234,32 @@ tests one provider without editing the config. `BATMAN_PROVIDER` (a name, or sev
 | `custom-openai` | translated | `CUSTOM_OPENAI_BASE_URL` | |
 
 Only `claude` and `anthropic` come with a default model. For every other provider, name the model in `models.settings.<provider>.model`: model names change too often to ship defaults that stay right. `custom` covers any gateway that speaks the Anthropic Messages API, such as LiteLLM, Vercel AI Gateway or Cloudflare AI Gateway.
+
+### A model for each kind of session
+
+batman runs three kinds of session, and each can have its own model:
+
+| Role | What it does | Worth giving |
+| --- | --- | --- |
+| `work` | A ticket's work | Your strongest model |
+| `review` | Judges the work before you are told it is ready | A different model from the author. A second model misses different things, which is the point of a second reader |
+| `survey` | Learns a repository | A cheaper model: it reads and summarizes |
+
+```json
+"models": {
+  "use": ["claude", "openrouter"],
+  "roles": {
+    "review": { "use": "openrouter", "model": "<another strong model>", "effort": "high" },
+    "survey": { "model": "claude-haiku-5-5", "effort": "low" }
+  }
+}
+```
+
+A role takes `use` (its providers, in order), `model` (for the first of them) and `effort` (`low` to `max`). What a role leaves out is as for every session, and a role you do not mention runs where everything runs. `batman check` tests every model a role names.
+
+Inside a turn, the worker hands its searching to an `explore` agent that can only read, so its own context stays for the work. That agent runs on the provider's `smallModel` when the settings name one.
+
+A worker is offered exactly the tools in `executor.allowedTools`. Tools it may not use are not described to the model at all, which saves their descriptions on every request.
 
 ### The model router
 

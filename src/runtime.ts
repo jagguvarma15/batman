@@ -8,7 +8,10 @@ import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
 import { openPullRequests, tokens, type Report, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
 import type { Executor, ToolCall, TurnResult } from './executor/executor.ts';
-import { execIn } from './proof/checks.ts';
+import { learn } from './knowledge/learn.ts';
+import { live, noteFacts, Notes } from './knowledge/notes.ts';
+import { loadProfile, profileFacts, type Profile } from './knowledge/profile.ts';
+import { execIn, runChecks } from './proof/checks.ts';
 import { prove, type Proof } from './proof/prover.ts';
 import { confined, sandboxFor, type Confine } from './sandbox.ts';
 import { MARKER } from './sources/github.ts';
@@ -76,6 +79,12 @@ export class Runtime {
   private known: string[];
   private confine: Confine;
   private trace: Trace;
+  private notes: Notes;
+  /** What is known about the repository. Read once, and again after learning. */
+  private profile?: Profile;
+  private learning?: Promise<void>;
+  /** How the setup went in each ticket's directory, for its worker to know. */
+  private setups = new Map<string, string>();
   private active = new Map<string, Active>();
   /** The day the daily limit was last announced as reached, so the log says it once. */
   private fullOn?: string;
@@ -92,6 +101,8 @@ export class Runtime {
     this.known = options.known ?? [];
     this.confine = options.confine ?? confined;
     this.trace = new Trace(this.config.stateDir);
+    this.notes = new Notes(this.config.stateDir);
+    this.profile = loadProfile(this.config.stateDir);
     this.policy = makePolicy({
       local: this.config.sources.local?.allow ?? [],
       github: this.config.sources.github?.allow ?? [],
@@ -249,6 +260,7 @@ export class Runtime {
     let proof: Proof | undefined;
     let judged = false;
     try {
+      await this.learned(signal);
       const { dir, base } = await this.prepare(ticket);
       if (minutes !== null) {
         const why = `a turn ran for ${minutes} minute${minutes === 1 ? '' : 's'}, the limit for one turn`;
@@ -297,6 +309,9 @@ export class Runtime {
       ticket.sessionId = result.sessionId;
       ticket.sessionRoute = result.route;
     }
+    // Written down now, used once a person has merged the work they came from.
+    const noted = result.notes?.length ? this.notes.add(ticket.id, result.notes, this.now().toISOString()) : [];
+    if (noted.length) this.log(`${ticket.id}: recorded ${noted.length} note${noted.length === 1 ? '' : 's'} about the repository (${noted.map((note) => note.id).join(', ')})`);
     // A claim of ready reaches a person only once it is proven. Until then it is held back.
     const claim = claimOf(result.reports);
     const reports = result.reports.filter((report) => report !== claim);
@@ -340,7 +355,9 @@ export class Runtime {
     let proof: Proof | undefined;
     try {
       const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume');
-      proof = await prove(this.config.proof, this.executor, {
+      // Without checks in the config, the ones learned from the repository are run.
+      const checks = this.config.proof.checks.length ? this.config.proof.checks : (this.profile?.checks ?? []);
+      proof = await prove({ ...this.config.proof, checks }, this.executor, {
         dir,
         exec: execIn(dir, sandboxFor(dir, this.config), this.confine),
         base: ticket.base,
@@ -409,7 +426,48 @@ export class Runtime {
     mkdirSync(dir, { recursive: true });
     // Where the work starts. What differs from it later is the work to be proven.
     ticket.base = await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD']).then((sha) => sha.trim() || undefined, () => undefined);
+    await this.setup(ticket, dir);
     return { dir, base };
+  }
+
+  /**
+   * Make a fresh directory ready to build and test, so no turn is spent
+   * finding out how. The commands are the config's, or the ones learned from
+   * the repository. They run confined, like everything else in the directory.
+   */
+  private async setup(ticket: Ticket, dir: string): Promise<void> {
+    const commands = this.config.executor.setup ?? this.profile?.setup ?? [];
+    if (commands.length === 0) return;
+    const results = await runChecks(commands, execIn(dir, sandboxFor(dir, this.config), this.confine), this.config.proof.checkMinutes).catch(() => []);
+    const failed = results.filter((result) => !result.ok);
+    const said = failed.length
+      ? `batman tried to set up your directory, and ${failed.map((result) => `\`${result.command}\` failed:\n${result.output.slice(-600)}`).join('\n')}\nSet it up yourself before you build or test.`
+      : `batman has set up your directory: ${commands.map((command) => `\`${command}\``).join(', ')} passed.`;
+    this.setups.set(ticket.id, said);
+    this.log(`${ticket.id}: setup ${failed.length ? `failed (${failed.map((result) => result.command).join('; ')})` : 'done'}`);
+  }
+
+  /**
+   * Learn the repository before the first ticket is worked, when nothing is
+   * known of it. Once per run: a survey that fails is not tried again for
+   * every ticket, and never holds the work up.
+   */
+  private learned(signal: AbortSignal): Promise<void> {
+    const checkout = this.config.sources.github?.checkout;
+    if (this.profile || !checkout || !this.config.knowledge.auto || !this.executor.consult || this.config.executor.prepare) return Promise.resolve();
+    this.learning ??= (async () => {
+      try {
+        const base = await this.defaultBranch(checkout);
+        this.log('nothing is known about this repository yet; learning it first');
+        const learned = await learn({ config: this.config, executor: this.executor, repo: checkout, ref: `origin/${base}`, signal, confine: this.confine, log: this.log, now: this.now });
+        if (learned.usage) charge(this.state, this.day(), tokens(learned.usage));
+        this.profile = learned.profile;
+        this.log(learned.profile ? `learned the repository: ${learned.profile.setup.length} setup and ${learned.profile.checks.length} check commands passed` : `could not learn the repository: ${learned.error}`);
+      } catch (error) {
+        this.log(`could not learn the repository: ${message(error)}`);
+      }
+    })();
+    return this.learning;
   }
 
   private bases = new Map<string, Promise<string>>();
@@ -442,6 +500,10 @@ export class Runtime {
     }
     const prs = ticket.prs.map((pr) => `#${pr.number} (${pr.state}) ${pr.url}`);
     if (prs.length) facts.push(`Pull requests for this ticket: ${prs.join(', ')}`);
+    if (this.profile) facts.push(...profileFacts(this.profile));
+    const setup = this.setups.get(ticket.id);
+    if (setup) facts.push(setup);
+    facts.push(...noteFacts(live(this.notes.all(), this.state)));
     return facts;
   }
 

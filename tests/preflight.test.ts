@@ -13,8 +13,9 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
     limits: { turnMinutes: null, ticketTokens: null, dailyTokens: null },
     home: '/tmp/none',
     sandbox: { enabled: false, network: [], deny: [], write: [] },
+    knowledge: { auto: true },
     proof: { checks: [], review: true, rounds: 3, checkMinutes: 15 },
-    models: { use: ['claude'], settings: {}, cooldownSeconds: 300 },
+    models: { use: ['claude'], settings: {}, cooldownSeconds: 300, roles: {} },
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: {
       local: { allow: ['alice'] },

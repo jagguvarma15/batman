@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, configDir, exampleConfig, loadConfig, loadEnv, type Config } from './config.ts';
 import { compact, dayOf, usedOn, type Limits } from './core/limits.ts';
@@ -10,8 +10,13 @@ import { renderComparison, renderResults, type Results } from './eval/score.ts';
 import { BUILT_IN_TASKS, loadTasks } from './eval/suite.ts';
 import { ClaudeExecutor } from './executor/claude.ts';
 import type { Executor } from './executor/executor.ts';
+import { resolveSeats } from './executor/roles.ts';
+import { learn } from './knowledge/learn.ts';
+import { Notes, renderNotes } from './knowledge/notes.ts';
+import { loadProfile, renderProfile } from './knowledge/profile.ts';
 import { checksFor, preflight } from './preflight.ts';
-import { BUILT_IN, loadProviders, resolveRoute, resolveRoutes, secretsOf, type Definition } from './providers.ts';
+import { run } from './process.ts';
+import { BUILT_IN, loadProviders, resolveRoute, secretsOf, type Definition } from './providers.ts';
 import { requestStop, Runtime, statePath } from './runtime.ts';
 import { githubEnv, sandboxFor } from './sandbox.ts';
 import { GitHubSource } from './sources/github.ts';
@@ -35,6 +40,12 @@ const USAGE = `batman: a proactive coding agent
   batman status                     what needs you, and what is in progress
   batman show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
   batman stats                      how each model has done across all tickets
+  batman learn                      survey the repository and keep the setup and check commands that pass
+      --dir <path>                  a clone to learn, when no GitHub checkout is configured
+      --show                        show what is known, without learning again
+  batman notes                      what workers asked to have remembered, and which notes are in use
+      --keep <id>                   use a note whatever became of its ticket
+      --remove <id>                 delete a note
   batman log                        what happened to each incoming message
   batman stop <ticket>              stop a ticket
   batman eval                       run the eval tasks and score the results
@@ -152,6 +163,10 @@ export async function main(argv: string[]): Promise<void> {
       config: { type: 'string' },
       thread: { type: 'string' },
       'no-check': { type: 'boolean' },
+      dir: { type: 'string' },
+      show: { type: 'boolean' },
+      keep: { type: 'string' },
+      remove: { type: 'string' },
       provider: { type: 'string' },
       model: { type: 'string' },
       task: { type: 'string', multiple: true },
@@ -178,6 +193,7 @@ export async function main(argv: string[]): Promise<void> {
   const config = loadConfig(values.config, { ...process.env, ...overrides });
   // A definition next to the config replaces the built-in one of the same name.
   const providers = loadProviders([BUILT_IN, join(home, 'providers')]);
+  const seats = resolveSeats(config.models, providers);
   const secrets = secretsOf(providers, own);
   // The values of batman's own keys. One of them in a worker's change blocks the change.
   const known = secrets.flatMap((name) => process.env[name] ?? []);
@@ -185,7 +201,9 @@ export async function main(argv: string[]): Promise<void> {
   const github = config.sandbox.enabled && config.sources.github ? await githubEnv() : {};
   const executor = () =>
     new ClaudeExecutor({
-      routes: resolveRoutes(config.models, providers),
+      routes: seats.work.routes,
+      effort: seats.work.effort,
+      seats: { review: seats.review, survey: seats.survey },
       secrets,
       allowedTools: config.executor.allowedTools,
       disallowedTools: config.executor.disallowedTools,
@@ -253,6 +271,36 @@ export async function main(argv: string[]): Promise<void> {
       const ticket = state.tickets[rest[0]?.toUpperCase() ?? ''];
       if (!ticket) throw new Error(`Name a ticket: batman show T1. Known: ${Object.keys(state.tickets).join(', ') || 'none yet'}`);
       return void console.log(renderTrace(ticket, new Trace(config.stateDir).read(ticket.id)));
+    }
+    case 'learn': {
+      if (values.show) {
+        const known = loadProfile(config.stateDir);
+        return void console.log(known ? renderProfile(known) : 'Nothing is known about the repository yet. Learn it with: batman learn');
+      }
+      const checkout = config.sources.github?.checkout;
+      const repo = values.dir ? resolve(values.dir) : checkout;
+      if (!repo) throw new Error('Name a clone to learn: batman learn --dir <path>. Or configure sources.github.checkout.');
+      const worker = executor();
+      const abort = new AbortController();
+      process.once('SIGINT', () => abort.abort());
+      try {
+        unconfined();
+        await ready({ ...config, sources: {} }, worker, values['no-check']);
+        // With a checkout, what is learned is the default branch as GitHub has it, not what happens to be checked out.
+        const ref = !values.dir && checkout ? await run('git', ['-C', checkout, 'fetch', 'origin']).then(() => 'origin/HEAD') : undefined;
+        const learned = await learn({ config, executor: worker, repo, ref, signal: abort.signal, log });
+        if (!learned.profile) throw new Error(`Could not learn the repository: ${learned.error}`);
+        console.log(`\n${renderProfile(learned.profile)}`);
+      } finally {
+        await worker.close();
+      }
+      return;
+    }
+    case 'notes': {
+      const notes = new Notes(config.stateDir);
+      if (values.keep && !notes.keep(values.keep.toUpperCase())) throw new Error(`No note named ${values.keep}.`);
+      if (values.remove && !notes.remove(values.remove.toUpperCase())) throw new Error(`No note named ${values.remove}.`);
+      return void console.log(renderNotes(notes.all(), loadState(statePath(config.stateDir))));
     }
     case 'stats': {
       const trace = new Trace(config.stateDir);
