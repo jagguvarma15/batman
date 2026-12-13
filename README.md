@@ -67,10 +67,38 @@ batman reads, comments and opens pull requests through the `gh` CLI, as whatever
 ### From request to merged pull request
 
 1. Someone allowed comments `@batman fix the flaky login test` on an issue (or runs `batman ask`). batman answers once: "On it. Tracking this as T1."
-2. The worker gets a worktree on `batman/t1-fix-the-flaky-login-test`, makes the change, pushes, and opens a pull request. batman links the pull request to T1 by its branch, not by the worker's word.
-3. CI results on the pull request wake the worker. A failure gets fixed and pushed; a pass, with a self-reviewed diff, becomes "T1 is ready" with the link.
+2. The worker gets a worktree on `batman/t1-fix-the-flaky-login-test`, makes the change, pushes, and opens a draft pull request. batman links the pull request to T1 by its branch, not by the worker's word.
+3. CI results on the pull request wake the worker. A failure gets fixed and pushed. On a pass, the worker says the work is ready, and batman [checks that for itself](#proof-before-ready). Only then is the pull request taken out of draft, and "T1 is ready" posted with the link.
 4. Review comments from allowed people reach the same worker, which answers them in new commits.
 5. When a person merges or closes the pull request, T1 ends. `batman status` lists pull requests awaiting review under "Needs you".
+
+### Proof before ready
+
+A worker saying its work is ready is a claim. batman checks the claim itself, and a person hears "ready" only when it holds:
+
+1. **No secret is in the change.** The lines the change adds are searched for the shapes of keys (private keys, AWS, GitHub, Anthropic, OpenAI, Stripe, Slack and Google keys) and for the values of batman's own keys.
+2. **The checks pass when batman runs them.** `proof.checks` lists commands, such as `["npm run check"]`. batman runs each in the ticket's directory, inside [the sandbox](#the-sandbox).
+3. **A second session finds nothing that must be fixed.** A fresh session, which has seen none of the work, is given the request, the change and the check results. It can read the directory. It has no shell and no tool that writes. It judges whether the change does what was asked and all of it, does anything that was not asked, is correct, and is tested. Only a finding it marks `must-fix` sends the work back; what it marks `should-fix` is passed on to you.
+
+When something fails, the worker gets the findings back in the same session, and nobody is told. When all of it holds, the message says what was checked:
+
+```
+T1 is ready: The login test no longer depends on the clock.
+Checked: `npm run check` passed. A second session reviewed the change and found nothing that must be fixed.
+https://github.com/acme/app/pull/12
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `proof.checks` | `[]` | Commands that must pass. With none, nothing is run, and the scan and the review are the whole proof |
+| `proof.review` | `true` | Whether a second session reviews the change |
+| `proof.rounds` | 3 | How many times in a row work may fail before you are told it is blocked, with what still fails. Your reply starts a new count |
+| `proof.checkMinutes` | 15 | How long one check command may run |
+
+- **A worker cannot promote its own work.** It opens its pull request as a draft, and `gh pr ready` is denied to it. batman takes the pull request out of draft when the proof passes.
+- **A review that cannot be had does not block the work, and is never passed off as one.** If the reviewing session fails twice, the message says `The change was not reviewed`, and why.
+- **The review counts toward the limits**, in time and in tokens. A change that has passed is not proven again until it changes.
+- **The reviewer is a model too.** It runs on the same providers as the worker. It catches what a fresh reader catches; it is not a guarantee. Set `proof.checks`: a test that fails is worth more than a review that passes.
 
 ### Limits
 
@@ -203,7 +231,7 @@ Changing a prompt, a model or a limit should be a measured decision. Two things 
 
 ### The trace
 
-Every turn is recorded as it happens in `.batman/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
+Every turn is recorded as it happens in `.batman/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (what failed, and the reviewer's own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
 
 ```bash
 bin/batman.js show T1
@@ -215,7 +243,7 @@ lays one ticket out turn by turn, tool by tool.
 bin/batman.js stats
 ```
 
-says how each model has done across all tickets: how many it brought to ready, the tokens per ticket, the time per turn, and how often its tool calls failed.
+says how each model has done across all tickets: how many it brought to ready, how often its work passed the proof the first time, the tokens per ticket, the time per turn, and how often its tool calls failed.
 
 ### The eval suite
 
@@ -275,6 +303,7 @@ The rules that matter:
 - **A ticket follows its pull requests.** Their CI results, merge and close reach it without granting anything new: they wake open work only, and never resume ended work.
 - **Follow-ups need no mention.** An allowed person's later message on a thread with open work goes to that work. On finished work, it resumes the same session under the same Mandate, as long as the person who asked is still allowed.
 - **Stop is final.** An allowed person saying "stop" to the agent ends the work on that thread. Stopped work receives nothing more; new work there needs a new request.
+- **Ready is a claim until batman has proven it.** The worker's word reaches nobody. See [Proof before ready](#proof-before-ready).
 - **Limits pause, they do not fail.** A ticket stopped by a limit keeps its session and its place, and waits for a person. See [Limits](#limits).
 - **A turn must end with a report.** One that fails, or ends without reporting, is reported as a failure. The next message retries it.
 - **Restarts are safe.** State is one JSON file written atomically. A turn interrupted by a restart runs again with a note saying so.
