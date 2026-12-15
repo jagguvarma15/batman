@@ -315,6 +315,33 @@ test('ready with nothing changed needs no proof, and a draft that cannot be mark
   assert.equal(executor.reviews.length, 0);
 });
 
+test('a directory that only sits inside another repository is not the ticket\'s: no branch is named, and that repository\'s edits are not its change', async () => {
+  // As when stoXastic is tried from inside a clone: its state, and so each ticket's directory, lies within somebody's repository.
+  const outer = await repo();
+  writeFileSync(join(outer, 'total.js'), 'export const total = (a, b) => a * b;\n');
+  const { config } = setup();
+  config.stateDir = join(outer, 'state');
+  delete config.executor.prepare;
+  const local = new LocalSource(config.stateDir);
+  let dir = '';
+  const executor = new Scripted((turn) => {
+    dir = turn.dir;
+    writeFileSync(join(dir, 'hello.txt'), 'stoxastic\n');
+    return { reports: [report('ready', { summary: 'Created hello.txt.' })] };
+  });
+  local.ask('create a file named hello.txt', 'alice');
+  const runtime = new Runtime({ config, sources: [local], executor });
+  await runtime.once();
+
+  assert.match(executor.prompts[0]!, /Your working directory is not a git repository, and this ticket has no branch and no pull request\./);
+  assert.doesNotMatch(executor.prompts[0]!, /Your branch/);
+  assert.equal(runtime.state.tickets.T1?.base, undefined, 'the commit of the repository above is not where this work started');
+  assert.equal(await changes(execIn(dir, undefined)), undefined, 'what differs in the repository above is not the worker\'s change');
+  assert.equal(executor.reviews.length, 0);
+  const said = readFileSync(join(config.stateDir, 'replies.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).text as string);
+  assert.equal(said.at(-1), 'T1 is ready: Created hello.txt.');
+});
+
 test('a limit reached while the work is being checked pauses it, and nobody is told it is ready', async () => {
   const { config, local, replies } = setup({}, { ticketTokens: 1500 });
   const executor = new Scripted(writes('a - b', 'Done.'), writes('a - b', 'Done.'));

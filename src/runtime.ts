@@ -275,7 +275,8 @@ export class Runtime {
         else if (full) stop({ why: full, pause: false });
       };
       const called = (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call });
-      result = await this.executor.run({ ticket, inputs, dir, signal, facts: this.facts(ticket, base), spent, called });
+      const facts = this.facts(ticket, base, await ownRepository(dir));
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, called });
       const claim = claimOf(result.reports);
       if (claim && !signal.aborted) {
         const worked = result.usage;
@@ -425,7 +426,9 @@ export class Runtime {
     }
     mkdirSync(dir, { recursive: true });
     // Where the work starts. What differs from it later is the work to be proven.
-    ticket.base = await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD']).then((sha) => sha.trim() || undefined, () => undefined);
+    ticket.base = (await ownRepository(dir))
+      ? await run('git', ['-C', dir, 'rev-parse', '--verify', '--quiet', 'HEAD']).then((sha) => sha.trim() || undefined, () => undefined)
+      : undefined;
     await this.setup(ticket, dir);
     return { dir, base };
   }
@@ -489,12 +492,15 @@ export class Runtime {
     return base;
   }
 
-  /** What the worker needs to know about where its work goes. */
-  private facts(ticket: Ticket, base?: string): string[] {
+  /** What the worker needs to know about where its work goes. `repository` says its directory is a git repository of its own. */
+  private facts(ticket: Ticket, base: string | undefined, repository: boolean): string[] {
     const repo = this.config.sources.github?.repo;
-    const facts = [`Your branch: ${ticket.branch}. Commit and push only to it; a pull request from it is linked to this ticket.`];
+    const facts = repository
+      ? [`Your branch: ${ticket.branch}. Commit and push only to it; a pull request from it is linked to this ticket.`]
+      : // Told a branch, a worker goes looking for a repository, and finds whichever one its directory happens to sit inside.
+        ['Your working directory is not a git repository, and this ticket has no branch and no pull request. Do the work as files in that directory. Do not run git: a repository above your directory is not yours to change.'];
     if (repo) {
-      facts.push(`Repository: ${repo}. Open pull requests against ${base ?? 'its default branch'}.`);
+      if (repository) facts.push(`Repository: ${repo}. Open pull requests against ${base ?? 'its default branch'}.`);
       // Under a shared account this is the only way to tell the agent's words from a person's.
       facts.push(`End every pull request body, comment and review you write on GitHub with ${MARKER} on its own line, so stoXastic does not read your words as a person's.`);
     }
@@ -527,6 +533,17 @@ export class Runtime {
       this.flushing = false;
     }
   }
+}
+
+/**
+ * Whether the directory is the top of a git repository of its own. One that
+ * only sits inside another repository is not: git there would answer for the
+ * repository above, which is not the ticket's.
+ */
+async function ownRepository(dir: string): Promise<boolean> {
+  const out = await run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree', '--show-prefix']).catch(() => '');
+  const [inside, prefix = ''] = out.split('\n');
+  return inside === 'true' && prefix === '';
 }
 
 function message(error: unknown): string {
