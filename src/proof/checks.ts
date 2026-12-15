@@ -47,7 +47,9 @@ export async function runChecks(commands: string[], exec: Exec, minutes: number,
 /**
  * Everything in the directory that differs from where the work started, as one
  * unified diff: commits, uncommitted edits and new files. Undefined when the
- * directory is not a git repository, or nothing differs.
+ * directory is not a git repository of its own, or nothing differs. A
+ * directory that only sits inside another repository has no change to show:
+ * what differs there is somebody else's work, not the worker's.
  *
  * `base` is the commit the directory started from. `upstream` names the branch
  * the work will be merged into, such as origin/main: when the worker has
@@ -61,6 +63,8 @@ export async function changes(exec: Exec, base?: string, upstream?: string): Pro
     // New files are not in a diff until they are added, which would change the worker's index.
     `git ls-files --others --exclude-standard -z | xargs -0 -n 1 -I '{}' git diff --no-color --no-ext-diff --no-index -- /dev/null '{}'`,
   ].join('; ');
-  const diff = await exec(`git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0; { ${command}; } 2>/dev/null | head -c 2000000; true`).catch(() => '');
+  // The prefix is the path from the repository's top to here: empty only at the top.
+  const own = `git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [ -z "$(git rev-parse --show-prefix 2>/dev/null)" ]`;
+  const diff = await exec(`${own} || exit 0; { ${command}; } 2>/dev/null | head -c 2000000; true`).catch(() => '');
   return diff.trim() ? diff : undefined;
 }

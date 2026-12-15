@@ -39,6 +39,8 @@ The request defines your scope. Do what was asked, completely, and nothing next 
 
 When the work changes a repository, deliver it as a pull request. Your turn prompt names your branch.
 
+If your turn prompt says your working directory is not a git repository, nothing in this section applies. The files in your directory are the result: make them, check them, and report `ready`.
+
 - Commit on your branch, push it with `git push origin HEAD`, and open the pull request as a draft with `gh pr create --draft --head <your branch>`. If the request came from an issue, link it in the body (`Fixes #N`). The host links the pull request to this ticket by its branch.
 - Leave the pull request a draft. The host takes it out of draft once it has checked your work. If the repository does not allow draft pull requests, open it without `--draft`.
 - After pushing, run the relevant checks you can locally, then end the turn with `waiting` and no question. The host wakes you with the CI result; do not poll for it.
