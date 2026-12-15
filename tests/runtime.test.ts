@@ -16,7 +16,7 @@ import { loadState } from '../src/store.ts';
 import { Trace } from '../src/trace.ts';
 
 function setup(prepare?: string, limits: Partial<Limits> = {}) {
-  const stateDir = mkdtempSync(join(tmpdir(), 'batman-'));
+  const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-'));
   const config: Config = {
     stateDir,
     concurrency: 2,
@@ -58,7 +58,7 @@ class Scripted implements Executor {
 const report = (kind: Report['kind'], extra: Partial<Report> = {}): Report => ({ kind, summary: 'done', at: 'now', ...extra });
 
 test('a request runs to a result, and a later message resumes the same session', async () => {
-  const { stateDir, config, local, replies } = setup('mkdir "$BATMAN_DIR" && echo "$BATMAN_TICKET" > "$BATMAN_DIR/prepared"');
+  const { stateDir, config, local, replies } = setup('mkdir "$STOXASTIC_DIR" && echo "$STOXASTIC_TICKET" > "$STOXASTIC_DIR/prepared"');
   const executor = new Scripted(
     (turn) => {
       turn.called?.({ name: 'Bash', input: 'npm test', ok: true, ms: 3 });
@@ -153,10 +153,10 @@ test('no more turns run at once than the concurrency limit', async () => {
   assert.equal(peak, 2);
 });
 
-const options = { repo: 'acme/app', mention: '@batman' };
+const options = { repo: 'acme/app', mention: '@stoxastic' };
 const comment = (over: Partial<GitHubItem> = {}): GitHubItem => ({
   id: 7,
-  body: 'Hey @batman, fix this please',
+  body: 'Hey @stoxastic, fix this please',
   user: { login: 'alice', type: 'User' },
   created_at: '2026-01-02T00:00:00Z',
   updated_at: '2026-01-02T00:00:00Z',
@@ -266,7 +266,7 @@ test('GitHub items become triggers; own, old and bot messages are handled before
     { id: 'github:comment:7', thread: 'acme/app#12', actor: { id: 'alice', bot: false }, addressed: 'mention' },
   );
   assert.equal(toTrigger(comment({ body: 'no mention here' }), options, since)?.addressed, null);
-  assert.equal(toTrigger(comment({ body: 'mail @batmanfan or see foo@batman' }), options, since)?.addressed, null);
+  assert.equal(toTrigger(comment({ body: 'mail @stoxasticfan or see foo@stoxastic' }), options, since)?.addressed, null);
   assert.equal(toTrigger(comment({ body: `T1 is ready ${MARKER}` }), options, since), null, 'its own comment');
   assert.equal(toTrigger(comment({ created_at: '2025-12-31T00:00:00Z' }), options, since), null, 'an old comment that was edited');
   assert.equal(toTrigger(comment({ user: { login: 'dependabot[bot]', type: 'Bot' } }), options, since)?.actor.bot, true);
@@ -277,7 +277,7 @@ test('GitHub items become triggers; own, old and bot messages are handled before
   const issue = toTrigger({ ...comment({ issue_url: undefined, id: 99 }), number: 15, title: 'Login is flaky' }, options, since)!;
   assert.equal(issue.id, 'github:issue:99');
   assert.equal(issue.thread, 'acme/app#15');
-  assert.match(issue.text, /^Login is flaky\n\nHey @batman/);
+  assert.match(issue.text, /^Login is flaky\n\nHey @stoxastic/);
 });
 
 test('the GitHub source starts from now, then reads issues, comments and followed pull requests through gh', async () => {
@@ -289,7 +289,7 @@ test('the GitHub source starts from now, then reads issues, comments and followe
     }
     if (args[1] === 'list') {
       return JSON.stringify([
-        { number: 20, headRefName: 'batman/t1-fix', state: 'OPEN', url: 'https://github.test/acme/app/pull/20' },
+        { number: 20, headRefName: 'stoxastic/t1-fix', state: 'OPEN', url: 'https://github.test/acme/app/pull/20' },
         { number: 21, headRefName: 'someone-else', state: 'OPEN', url: 'https://github.test/acme/app/pull/21' },
       ]);
     }
@@ -303,7 +303,7 @@ test('the GitHub source starts from now, then reads issues, comments and followe
   const next = await source.poll('2026-01-01T00:00:00Z', ['acme/app#20', 'other/repo#5', 'local/x']);
   assert.equal(next.cursor, '2026-01-03T00:00:00Z');
   assert.deepEqual(next.pullRequests, [
-    { number: 20, branch: 'batman/t1-fix', thread: 'acme/app#20', state: 'open', url: 'https://github.test/acme/app/pull/20' },
+    { number: 20, branch: 'stoxastic/t1-fix', thread: 'acme/app#20', state: 'open', url: 'https://github.test/acme/app/pull/20' },
   ]);
   assert.deepEqual(next.triggers.map((trigger) => trigger.id).sort(), ['github:ci:20:abcdef1234:success', 'github:comment:7']);
   assert.ok(calls.some((call) => call.args.at(-1)!.startsWith('repos/acme/app/pulls/comments?since=')));
@@ -382,7 +382,7 @@ test('with a checkout configured, each ticket works in a git worktree on its own
   await git('-C', seed, 'commit', '-m', 'first');
   await git('-C', seed, 'push', 'origin', 'HEAD:trunk');
   await git('clone', origin, checkout);
-  config.sources.github = { repo: 'acme/app', mention: '@batman', allow: [], checkout };
+  config.sources.github = { repo: 'acme/app', mention: '@stoxastic', allow: [], checkout };
 
   const seen: string[] = [];
   const executor = new Scripted(
@@ -399,14 +399,14 @@ test('with a checkout configured, each ticket works in a git worktree on its own
   );
   const thread = local.ask('fix the readme', 'alice');
   await new Runtime({ config, sources: [local], executor }).once();
-  assert.equal(seen[0], 'batman/t1-fix-the-readme');
+  assert.equal(seen[0], 'stoxastic/t1-fix-the-readme');
   assert.equal(seen[1], 'hello');
-  assert.match(seen[2]!, /Your branch: batman\/t1-fix-the-readme\./);
+  assert.match(seen[2]!, /Your branch: stoxastic\/t1-fix-the-readme\./);
   assert.match(seen[2]!, /Open pull requests against trunk\./);
 
   // The directory was removed by hand: the branch, and its commits, come back.
   rmSync(join(stateDir, 'work', 't1-fix-the-readme'), { recursive: true });
   local.ask('again', 'alice', thread);
   await new Runtime({ config, sources: [local], executor }).once();
-  assert.equal(seen[3], 'batman/t1-fix-the-readme');
+  assert.equal(seen[3], 'stoxastic/t1-fix-the-readme');
 });

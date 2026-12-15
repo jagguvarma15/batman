@@ -1,7 +1,7 @@
 import { resolveRoutes, type Definition, type Route, type Settings } from '../providers.ts';
 
 /**
- * The kinds of session batman runs. `work` does a ticket's work, `review`
+ * The kinds of session stoXastic runs. `work` does a ticket's work, `review`
  * judges it before a person is told, `survey` learns a repository.
  */
 export type Role = 'work' | 'review' | 'survey';
@@ -36,7 +36,7 @@ export function resolveSeats(models: Models, providers: Record<string, Definitio
     const wanted = models.roles?.[role] ?? {};
     const use = wanted.use ?? models.use;
     const first = use[0]!;
-    // The role's model replaces the first provider's, as BATMAN_MODEL does for a run.
+    // The role's model replaces the first provider's, as STOXASTIC_MODEL does for a run.
     const settings = wanted.model ? { ...models.settings, [first]: { ...models.settings[first], model: wanted.model } } : models.settings;
     return { routes: resolveRoutes({ use, settings }, providers, env), effort: wanted.effort };
   };

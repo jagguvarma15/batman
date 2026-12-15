@@ -1,5 +1,5 @@
 # Shared by the serve scripts. Sourced, not run.
-# Reads .env from the directory batman is run from, without overriding what is already set.
+# Reads .env from the directory stoXastic is run from, without overriding what is already set.
 
 if [ -f .env ]; then
   while IFS= read -r line || [ -n "$line" ]; do
@@ -23,16 +23,16 @@ need() {
   command -v "$1" >/dev/null 2>&1 || die "$1 is not installed. $2"
 }
 
-# use_with <provider> <model> <base url>: how to point batman at what was just started.
+# use_with <provider> <model> <base url>: how to point stoXastic at what was just started.
 use_with() {
   cat <<TEXT
 
-Ready. To use it, put this in batman.config.json:
+Ready. To use it, put this in stoxastic.config.json:
 
   "models": { "use": ["$1"], "settings": { "$1": { "model": "$2", "baseUrl": "$3" } } }
 
 Then check it:
 
-  batman check --provider $1 --model $2
+  stoxastic check --provider $1 --model $2
 TEXT
 }

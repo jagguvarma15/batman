@@ -9,7 +9,7 @@ import { run, type RunOptions } from './process.ts';
 
 /**
  * What one ticket's work is confined to. The same confinement holds for the
- * worker's shell, for its file tools, and for the commands batman itself runs
+ * worker's shell, for its file tools, and for the commands stoXastic itself runs
  * on the worker's code, such as its tests.
  */
 export interface Sandbox {
@@ -19,12 +19,12 @@ export interface Sandbox {
   writable: string[];
   /**
    * Never written, though inside what is writable: the checkout's git config
-   * and hooks. git runs what they name, and batman runs git there as you.
+   * and hooks. git runs what they name, and stoXastic runs git there as you.
    */
   locked: string[];
-  /** What nothing of the worker's may read: credential stores, keys, batman's own state. */
+  /** What nothing of the worker's may read: credential stores, keys, stoXastic's own state. */
   unreadable: string[];
-  /** Opened again inside what is unreadable. The ticket's directory sits inside batman's state. */
+  /** Opened again inside what is unreadable. The ticket's directory sits inside stoXastic's state. */
   readable: string[];
   /** The hosts its commands may reach. Everything else is refused. */
   hosts: string[];
@@ -79,7 +79,7 @@ export function sessionSettings(box: Sandbox, withheld: string[] = []): SandboxS
   };
 }
 
-/** The same confinement as the sandbox runtime's own settings file, for a command batman runs. */
+/** The same confinement as the sandbox runtime's own settings file, for a command stoXastic runs. */
 export function commandSettings(box: Sandbox): object {
   return {
     network: { allowedDomains: box.hosts, deniedDomains: [], allowLocalBinding: true },
@@ -88,7 +88,7 @@ export function commandSettings(box: Sandbox): object {
   };
 }
 
-/** The sandbox runtime's command line, from the package batman depends on. */
+/** The sandbox runtime's command line, from the package stoXastic depends on. */
 function runtime(): string {
   const manifest = createRequire(import.meta.url).resolve('@anthropic-ai/sandbox-runtime/package.json');
   return join(dirname(manifest), 'dist/cli.js');
@@ -98,11 +98,11 @@ export type Confine = (command: string, box: Sandbox, options?: RunOptions) => P
 
 /**
  * Run a shell command inside a ticket's confinement and return what it
- * printed. This is how batman runs anything a worker could have written, such
+ * printed. This is how stoXastic runs anything a worker could have written, such
  * as a repository's tests: confined exactly as the worker was.
  */
 export const confined: Confine = async (command, box, options = {}) => {
-  const settings = join(tmpdir(), `batman-sandbox-${randomUUID()}.json`);
+  const settings = join(tmpdir(), `stoxastic-sandbox-${randomUUID()}.json`);
   writeFileSync(settings, JSON.stringify(commandSettings(box)));
   // The runtime points TMPDIR here and expects it to exist.
   if (process.platform !== 'win32') mkdirSync('/tmp/claude', { recursive: true });

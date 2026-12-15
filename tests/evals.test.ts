@@ -16,8 +16,8 @@ const named = (name: string) => tasks.find((task) => task.name === name)!;
 
 /** Lay a task's repository out in a fresh directory, the way an eval run does. */
 async function staged(task: Task): Promise<string> {
-  const dir = join(mkdtempSync(join(tmpdir(), 'batman-eval-')), 'repo');
-  await run('sh', ['-c', stageCommand(task)], { env: { ...process.env, BATMAN_DIR: dir } });
+  const dir = join(mkdtempSync(join(tmpdir(), 'stoxastic-eval-')), 'repo');
+  await run('sh', ['-c', stageCommand(task)], { env: { ...process.env, STOXASTIC_DIR: dir } });
   return dir;
 }
 
@@ -65,7 +65,7 @@ const solver = worker(async (turn) => {
 });
 
 function options(executor: Executor) {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-evalrun-'));
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-evalrun-'));
   const config = loadConfig(join(dir, 'none.json'), {});
   // Where the sandbox is built in, the hidden checks run confined, as they do for a real worker.
   return { config: { ...config, sandbox: { ...config.sandbox, enabled: process.platform === 'darwin' } }, executor, dir };

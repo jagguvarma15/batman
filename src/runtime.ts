@@ -35,7 +35,7 @@ export interface RuntimeOptions {
   log?: (line: string) => void;
   /** The clock the limits read. */
   now?: () => Date;
-  /** The values of batman's own keys. One of them in a worker's change blocks it. */
+  /** The values of stoXastic's own keys. One of them in a worker's change blocks it. */
   known?: string[];
   /** How a command is run inside a ticket's confinement. */
   confine?: Confine;
@@ -256,7 +256,7 @@ export class Runtime {
     let timer: NodeJS.Timeout | undefined;
 
     let result: TurnResult;
-    // What batman itself established about a claim of ready. `judged` says the question was settled, either way.
+    // What stoXastic itself established about a claim of ready. `judged` says the question was settled, either way.
     let proof: Proof | undefined;
     let judged = false;
     try {
@@ -347,7 +347,7 @@ export class Runtime {
   /**
    * Establish whether work the worker called ready is ready. Whatever goes
    * wrong in the checking itself is said in the result, never thrown: a fault
-   * in batman must not turn finished work into failed work.
+   * in stoXastic must not turn finished work into failed work.
    */
   private async prove(ticket: Ticket, dir: string, upstream: string | undefined, claim: Report, signal: AbortSignal, spent: (usage: Usage) => void): Promise<Proof | undefined> {
     const started = Date.now();
@@ -372,7 +372,7 @@ export class Runtime {
       });
     } catch (error) {
       this.log(`${ticket.id}: its work could not be checked: ${message(error)}`);
-      proof = { pass: true, checked: [`batman could not check this work: ${message(error)}.`], findings: [], failed: [], digest: '' };
+      proof = { pass: true, checked: [`stoXastic could not check this work: ${message(error)}.`], findings: [], failed: [], digest: '' };
     }
     if (proof && !signal.aborted) {
       this.record(ticket, { kind: 'proof', pass: proof.pass, round, failed: proof.failed, ms: Date.now() - started, usage: proof.usage });
@@ -390,7 +390,7 @@ export class Runtime {
     try {
       await source?.promote?.(ticket.branch);
     } catch (error) {
-      lines.push(`Its pull request is still a draft: batman could not mark it ready (${message(error)}).`);
+      lines.push(`Its pull request is still a draft: stoXastic could not mark it ready (${message(error)}).`);
     }
     return { ...claim, summary: lines.join('\n') };
   }
@@ -410,7 +410,7 @@ export class Runtime {
     mkdirSync(root, { recursive: true });
 
     if (command) {
-      const env = { ...process.env, BATMAN_DIR: dir, BATMAN_NAME: ticket.name, BATMAN_TICKET: ticket.id, BATMAN_BRANCH: ticket.branch };
+      const env = { ...process.env, STOXASTIC_DIR: dir, STOXASTIC_NAME: ticket.name, STOXASTIC_TICKET: ticket.id, STOXASTIC_BRANCH: ticket.branch };
       try {
         await run('sh', ['-c', command], { cwd: root, env, timeoutMs: 10 * 60 * 1000 });
       } catch (error) {
@@ -441,8 +441,8 @@ export class Runtime {
     const results = await runChecks(commands, execIn(dir, sandboxFor(dir, this.config), this.confine), this.config.proof.checkMinutes).catch(() => []);
     const failed = results.filter((result) => !result.ok);
     const said = failed.length
-      ? `batman tried to set up your directory, and ${failed.map((result) => `\`${result.command}\` failed:\n${result.output.slice(-600)}`).join('\n')}\nSet it up yourself before you build or test.`
-      : `batman has set up your directory: ${commands.map((command) => `\`${command}\``).join(', ')} passed.`;
+      ? `stoXastic tried to set up your directory, and ${failed.map((result) => `\`${result.command}\` failed:\n${result.output.slice(-600)}`).join('\n')}\nSet it up yourself before you build or test.`
+      : `stoXastic has set up your directory: ${commands.map((command) => `\`${command}\``).join(', ')} passed.`;
     this.setups.set(ticket.id, said);
     this.log(`${ticket.id}: setup ${failed.length ? `failed (${failed.map((result) => result.command).join('; ')})` : 'done'}`);
   }
@@ -496,7 +496,7 @@ export class Runtime {
     if (repo) {
       facts.push(`Repository: ${repo}. Open pull requests against ${base ?? 'its default branch'}.`);
       // Under a shared account this is the only way to tell the agent's words from a person's.
-      facts.push(`End every pull request body, comment and review you write on GitHub with ${MARKER} on its own line, so batman does not read your words as a person's.`);
+      facts.push(`End every pull request body, comment and review you write on GitHub with ${MARKER} on its own line, so stoXastic does not read your words as a person's.`);
     }
     const prs = ticket.prs.map((pr) => `#${pr.number} (${pr.state}) ${pr.url}`);
     if (prs.length) facts.push(`Pull requests for this ticket: ${prs.join(', ')}`);

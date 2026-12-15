@@ -19,7 +19,7 @@ function config(github?: Partial<NonNullable<Config['sources']['github']>>, prep
     executor: { allowedTools: [], disallowedTools: [], prepare },
     sources: {
       local: { allow: ['alice'] },
-      github: github && { repo: 'acme/app', mention: '@batman', allow: ['alice'], checkout: '/clone', ...github },
+      github: github && { repo: 'acme/app', mention: '@stoxastic', allow: ['alice'], checkout: '/clone', ...github },
     },
   };
 }
@@ -106,7 +106,7 @@ test('only what the config uses is checked', async () => {
   assert.deepEqual(fake.calls, []);
 });
 
-test('one working model provider is enough to start; with none, batman does not start', async () => {
+test('one working model provider is enough to start; with none, stoXastic does not start', async () => {
   const down = async () => {
     throw new Error('Failed to authenticate');
   };

@@ -6,7 +6,7 @@ import type { Consult, Executor } from '../executor/executor.ts';
 import { runChecks, type Exec } from '../proof/checks.ts';
 
 const line = z.string().trim().min(1).max(300);
-/** A command, as one line. Anything else is not something batman will run. */
+/** A command, as one line. Anything else is not something stoXastic will run. */
 const command = z.string().trim().min(1).max(200).regex(/^[^\n\r]+$/);
 
 const shape = {
@@ -21,8 +21,8 @@ const proposal = z.object(shape);
 export type Proposal = z.infer<typeof proposal>;
 
 /**
- * What batman knows about a repository. The words are a surveying session's;
- * the commands are only those that passed when batman ran them on a fresh clone.
+ * What stoXastic knows about a repository. The words are a surveying session's;
+ * the commands are only those that passed when stoXastic ran them on a fresh clone.
  */
 export interface Profile extends Proposal {
   at: string;
@@ -40,7 +40,7 @@ export function loadProfile(stateDir: string): Profile | undefined {
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as Profile;
   } catch {
-    // A profile that cannot be read is no profile. `batman learn` writes a new one.
+    // A profile that cannot be read is no profile. `stoxastic learn` writes a new one.
     return undefined;
   }
 }
@@ -89,7 +89,7 @@ function why(output: string): string {
 /**
  * Run what the survey proposed, on a fresh clone, and keep what passes. A
  * learned command is then a verified one: the surveying session's word, or a
- * line planted in a README, is never enough to make batman run something later.
+ * line planted in a README, is never enough to make stoXastic run something later.
  */
 export async function verify(proposed: Proposal, exec: Exec, minutes: number, signal?: AbortSignal): Promise<Pick<Profile, 'setup' | 'checks' | 'dropped'>> {
   const dropped: Profile['dropped'] = [];
@@ -109,10 +109,10 @@ export function profileFacts(profile: Profile): string[] {
   const list = (title: string, items: string[]) => (items.length ? [`${title}:\n${items.map((item) => `- ${item}`).join('\n')}`] : []);
   const ran = (commands: string[]) => commands.map((item) => `\`${item}\``);
   return [
-    `What batman learned about this repository on ${profile.at.slice(0, 10)}, from its own files. The commands passed when batman ran them on a fresh clone.\n${profile.summary}`,
+    `What stoXastic learned about this repository on ${profile.at.slice(0, 10)}, from its own files. The commands passed when stoXastic ran them on a fresh clone.\n${profile.summary}`,
     ...list('Layout', profile.layout),
-    ...list('Setup, which batman runs in each new directory', ran(profile.setup)),
-    ...list('Checks, which batman will run itself before anyone is told your work is ready', ran(profile.checks)),
+    ...list('Setup, which stoXastic runs in each new directory', ran(profile.setup)),
+    ...list('Checks, which stoXastic will run itself before anyone is told your work is ready', ran(profile.checks)),
     ...list('Conventions', profile.conventions),
     ...list('Hazards', profile.hazards),
   ];

@@ -25,30 +25,30 @@ import type { Source } from './sources/source.ts';
 import { loadState } from './store.ts';
 import { renderStats, renderTrace, span, Trace } from './trace.ts';
 
-const USAGE = `batman: a proactive coding agent
+const USAGE = `stoXastic: a proactive coding agent
 
-  batman init                       write an example ${CONFIG_FILE}
-  batman check                      check that a model provider, GitHub and the checkout are ready
+  stoxastic init                       write an example ${CONFIG_FILE}
+  stoxastic check                      check that a model provider, GitHub and the checkout are ready
       --provider <name>             check this model provider instead of the configured ones
       --model <id>                  with this model
-  batman providers                  list the model providers and what each still needs
-  batman run                        listen for requests and work on them until interrupted
-  batman once                       process what is waiting, finish the work, and exit
+  stoxastic providers                  list the model providers and what each still needs
+  stoxastic run                        listen for requests and work on them until interrupted
+  stoxastic once                       process what is waiting, finish the work, and exit
       --no-check                    start without checking first (run and once check by default)
-  batman ask <request>              ask for work from the command line
+  stoxastic ask <request>              ask for work from the command line
       --thread <name>               continue an existing conversation
-  batman status                     what needs you, and what is in progress
-  batman show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
-  batman stats                      how each model has done across all tickets
-  batman learn                      survey the repository and keep the setup and check commands that pass
+  stoxastic status                     what needs you, and what is in progress
+  stoxastic show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
+  stoxastic stats                      how each model has done across all tickets
+  stoxastic learn                      survey the repository and keep the setup and check commands that pass
       --dir <path>                  a clone to learn, when no GitHub checkout is configured
       --show                        show what is known, without learning again
-  batman notes                      what workers asked to have remembered, and which notes are in use
+  stoxastic notes                      what workers asked to have remembered, and which notes are in use
       --keep <id>                   use a note whatever became of its ticket
       --remove <id>                 delete a note
-  batman log                        what happened to each incoming message
-  batman stop <ticket>              stop a ticket
-  batman eval                       run the eval tasks and score the results
+  stoxastic log                        what happened to each incoming message
+  stoxastic stop <ticket>              stop a ticket
+  stoxastic eval                       run the eval tasks and score the results
       --task <name>                 run one task; repeat the flag for several
       --repeat <n>                  run each task n times
       --tasks <dir>                 use your own tasks instead of the built-in ones
@@ -57,7 +57,7 @@ const USAGE = `batman: a proactive coding agent
   --config <path>                   use another config file
 
 Keys are read from the environment and from a .env file next to the config.
-BATMAN_PROVIDER and BATMAN_MODEL override the config for one run.
+STOXASTIC_PROVIDER and STOXASTIC_MODEL override the config for one run.
 `;
 
 const log = (line: string) => console.log(`${new Date().toTimeString().slice(0, 8)} ${line}`);
@@ -96,7 +96,7 @@ async function check(config: Config, executor: Executor): Promise<boolean> {
 /** Refuse to start listening when a request could only end in failure. */
 async function ready(config: Config, executor: Executor, skip: boolean | undefined): Promise<void> {
   if (skip) return;
-  if (!(await check(config, executor))) throw new Error('batman cannot start: fix the items marked ✗, then run it again.');
+  if (!(await check(config, executor))) throw new Error('stoXastic cannot start: fix the items marked ✗, then run it again.');
 }
 
 /** Two agents on one state directory would both answer every request. */
@@ -110,7 +110,7 @@ function lock(stateDir: string): () => void {
       process.kill(pid, 0);
       alive = true;
     } catch {}
-    if (alive) throw new Error(`batman is already running here (pid ${pid}).`);
+    if (alive) throw new Error(`stoXastic is already running here (pid ${pid}).`);
   }
   writeFileSync(path, String(process.pid));
   return () => rmSync(path, { force: true });
@@ -183,19 +183,19 @@ export async function main(argv: string[]): Promise<void> {
     if (existsSync(CONFIG_FILE)) throw new Error(`${CONFIG_FILE} already exists.`);
     writeFileSync(CONFIG_FILE, exampleConfig());
     return void console.log(
-      `Wrote ${CONFIG_FILE}. Edit the repository and the allowed lists before you run batman.\nTo use another model provider, see: batman providers. Keys go in a .env file here; .env.example lists them.`,
+      `Wrote ${CONFIG_FILE}. Edit the repository and the allowed lists before you run stoXastic.\nTo use another model provider, see: stoxastic providers. Keys go in a .env file here; .env.example lists them.`,
     );
   }
 
   const home = configDir(values.config);
   const own = loadEnv(join(home, '.env'));
-  const overrides = { ...(values.provider && { BATMAN_PROVIDER: values.provider }), ...(values.model && { BATMAN_MODEL: values.model }) };
+  const overrides = { ...(values.provider && { STOXASTIC_PROVIDER: values.provider }), ...(values.model && { STOXASTIC_MODEL: values.model }) };
   const config = loadConfig(values.config, { ...process.env, ...overrides });
   // A definition next to the config replaces the built-in one of the same name.
   const providers = loadProviders([BUILT_IN, join(home, 'providers')]);
   const seats = resolveSeats(config.models, providers);
   const secrets = secretsOf(providers, own);
-  // The values of batman's own keys. One of them in a worker's change blocks the change.
+  // The values of stoXastic's own keys. One of them in a worker's change blocks the change.
   const known = secrets.flatMap((name) => process.env[name] ?? []);
   // Inside the sandbox the keychain is out of reach, so a worker gets the gh login's token to use GitHub with.
   const github = config.sandbox.enabled && config.sources.github ? await githubEnv() : {};
@@ -259,27 +259,27 @@ export async function main(argv: string[]): Promise<void> {
     }
     case 'ask': {
       const text = rest.join(' ').trim();
-      if (!text) throw new Error('Say what you want done: batman ask "fix the flaky login test"');
+      if (!text) throw new Error('Say what you want done: stoxastic ask "fix the flaky login test"');
       if (!config.sources.local) throw new Error('The local source is off in this config.');
       const thread = new LocalSource(config.stateDir).ask(text, userInfo().username, values.thread);
-      return void console.log(`Sent on ${thread}. A running batman picks it up; otherwise run: batman once`);
+      return void console.log(`Sent on ${thread}. A running stoXastic picks it up; otherwise run: stoxastic once`);
     }
     case 'status':
       return void console.log(renderStatus(loadState(statePath(config.stateDir)), config.limits));
     case 'show': {
       const state = loadState(statePath(config.stateDir));
       const ticket = state.tickets[rest[0]?.toUpperCase() ?? ''];
-      if (!ticket) throw new Error(`Name a ticket: batman show T1. Known: ${Object.keys(state.tickets).join(', ') || 'none yet'}`);
+      if (!ticket) throw new Error(`Name a ticket: stoxastic show T1. Known: ${Object.keys(state.tickets).join(', ') || 'none yet'}`);
       return void console.log(renderTrace(ticket, new Trace(config.stateDir).read(ticket.id)));
     }
     case 'learn': {
       if (values.show) {
         const known = loadProfile(config.stateDir);
-        return void console.log(known ? renderProfile(known) : 'Nothing is known about the repository yet. Learn it with: batman learn');
+        return void console.log(known ? renderProfile(known) : 'Nothing is known about the repository yet. Learn it with: stoxastic learn');
       }
       const checkout = config.sources.github?.checkout;
       const repo = values.dir ? resolve(values.dir) : checkout;
-      if (!repo) throw new Error('Name a clone to learn: batman learn --dir <path>. Or configure sources.github.checkout.');
+      if (!repo) throw new Error('Name a clone to learn: stoxastic learn --dir <path>. Or configure sources.github.checkout.');
       const worker = executor();
       const abort = new AbortController();
       process.once('SIGINT', () => abort.abort());
@@ -310,7 +310,7 @@ export async function main(argv: string[]): Promise<void> {
       const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Results;
       if (values.compare) {
         const [before, after] = rest;
-        if (!before || !after) throw new Error('Name two result files: batman eval --compare before.json after.json');
+        if (!before || !after) throw new Error('Name two result files: stoxastic eval --compare before.json after.json');
         return void console.log(renderComparison(read(before), read(after)));
       }
       const all = loadTasks(values.tasks ?? BUILT_IN_TASKS);
@@ -351,9 +351,9 @@ export async function main(argv: string[]): Promise<void> {
     }
     case 'stop': {
       const id = rest[0]?.toUpperCase();
-      if (!id) throw new Error('Name the ticket: batman stop T1');
+      if (!id) throw new Error('Name the ticket: stoxastic stop T1');
       requestStop(config.stateDir, id);
-      return void console.log(`Asked to stop ${id}. A running batman applies it; otherwise run: batman once`);
+      return void console.log(`Asked to stop ${id}. A running stoXastic applies it; otherwise run: stoxastic once`);
     }
     default:
       throw new Error(`Unknown command "${command}".\n\n${USAGE}`);

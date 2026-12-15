@@ -12,9 +12,9 @@ const grant = { baseUrl: 'http://127.0.0.1:4111', token: 'turn-token' };
 
 /** Write a config file in a fresh directory and return its path. */
 function configFile(content: object): string {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-config-'));
-  writeFileSync(join(dir, 'batman.config.json'), JSON.stringify(content));
-  return join(dir, 'batman.config.json');
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-config-'));
+  writeFileSync(join(dir, 'stoxastic.config.json'), JSON.stringify(content));
+  return join(dir, 'stoxastic.config.json');
 }
 
 test('every built-in provider definition is valid, and the first choices are all there', () => {
@@ -127,15 +127,15 @@ test('the config names providers in order; one name alone and an old executor.mo
   assert.throws(() => loadConfig(configFile({ models: { settings: { openai: { apiKey: 'sk-oops' } } } }), {}));
 });
 
-test('BATMAN_PROVIDER and BATMAN_MODEL override the config for one run', () => {
+test('STOXASTIC_PROVIDER and STOXASTIC_MODEL override the config for one run', () => {
   const file = configFile({ models: { use: ['claude'], settings: { ollama: { baseUrl: 'http://gpu:11434' } } } });
-  const config = loadConfig(file, { BATMAN_PROVIDER: 'ollama, openrouter', BATMAN_MODEL: 'qwen3-coder' });
+  const config = loadConfig(file, { STOXASTIC_PROVIDER: 'ollama, openrouter', STOXASTIC_MODEL: 'qwen3-coder' });
   assert.deepEqual(config.models.use, ['ollama', 'openrouter']);
   assert.deepEqual(config.models.settings.ollama, { baseUrl: 'http://gpu:11434', model: 'qwen3-coder' });
 });
 
 test('a .env file fills in what is unset and never overrides the shell', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-env-'));
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-env-'));
   writeFileSync(join(dir, '.env'), '# keys\nOPENAI_API_KEY=from-file\nGEMINI_API_KEY="quoted value"\nEMPTY=\n');
   const env: Record<string, string | undefined> = { OPENAI_API_KEY: 'from-shell' };
   const names = loadEnv(join(dir, '.env'), env);
@@ -157,7 +157,7 @@ test('nothing .env sets reaches a worker, whatever it is called, except a GitHub
 });
 
 test('a definition next to the config replaces the built-in one, and a broken one is named', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-providers-'));
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-providers-'));
   mkdirSync(join(dir, 'providers'));
   writeFileSync(join(dir, 'providers', 'ollama.json'), JSON.stringify({ title: 'Our GPU box', dialect: 'anthropic', baseUrl: 'http://gpu:11434', model: 'house-model' }));
   writeFileSync(join(dir, 'providers', 'inhouse.json'), JSON.stringify({ title: 'In-house gateway', dialect: 'openai', baseUrl: 'https://llm.internal/v1', keyEnv: 'INHOUSE_KEY' }));
@@ -171,7 +171,7 @@ test('a definition next to the config replaces the built-in one, and a broken on
   assert.throws(() => loadProviders([join(dir, 'providers')]), /bad\.json is not a valid provider definition/);
 });
 
-test('batman providers lists each provider, its place in use, and what it still needs', () => {
+test('stoxastic providers lists each provider, its place in use, and what it still needs', () => {
   const config = loadConfig(configFile({ models: { use: ['ollama', 'openai'], settings: { ollama: { model: 'qwen3-coder' } } } }), {});
   const listing = renderProviders(providers, config, {});
   const lines = listing.split('\n');

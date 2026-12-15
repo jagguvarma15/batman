@@ -34,7 +34,7 @@ function rootOf(pattern: string, base: string): string {
 }
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
-const no = (reason: string): Verdict => ({ allow: false, reason: `${reason} batman keeps each worker to its own directory. If the work cannot be done without this, report blocked and say why.` });
+const no = (reason: string): Verdict => ({ allow: false, reason: `${reason} stoXastic keeps each worker to its own directory. If the work cannot be done without this, report blocked and say why.` });
 
 /**
  * Decide whether a file tool may touch the path it names. The operating

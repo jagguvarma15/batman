@@ -1,12 +1,12 @@
 {
-  "name": "batman",
+  "name": "stoxastic",
   "version": "0.1.0",
   "private": true,
   "description": "A proactive coding agent that listens for requests, turns authorized ones into tickets, and works each in its own Claude session.",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "batman": "bin/batman.js"
+    "stoxastic": "bin/stoxastic.js"
   },
   "engines": {
     "node": ">=24"

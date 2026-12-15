@@ -11,10 +11,10 @@ import { commandSettings, confined, githubEnv, sandboxFor, sessionSettings, type
 
 /** A config file in a fresh directory, with a ticket directory and a home directory beside it. */
 function place(sandbox: object = {}, checkout?: string) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'batman-sandbox-')));
-  const sources = checkout ? { github: { repo: 'acme/app', mention: '@batman', allow: ['alice'], checkout } } : undefined;
-  writeFileSync(join(root, 'batman.config.json'), JSON.stringify({ sandbox, sources }));
-  const config = loadConfig(join(root, 'batman.config.json'), {});
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stoxastic-sandbox-')));
+  const sources = checkout ? { github: { repo: 'acme/app', mention: '@stoxastic', allow: ['alice'], checkout } } : undefined;
+  writeFileSync(join(root, 'stoxastic.config.json'), JSON.stringify({ sandbox, sources }));
+  const config = loadConfig(join(root, 'stoxastic.config.json'), {});
   const dir = join(config.stateDir, 'work', 't1-fix');
   const home = join(root, 'home');
   mkdirSync(dir, { recursive: true });
@@ -22,13 +22,13 @@ function place(sandbox: object = {}, checkout?: string) {
   return { root, config, dir, home, box: sandboxFor(dir, config, home)! };
 }
 
-test('a ticket is confined to its directory, with credentials, the .env file and batman\'s state closed', () => {
+test('a ticket is confined to its directory, with credentials, the .env file and stoXastic\'s state closed', () => {
   const { root, config, dir, home, box } = place({ network: ['internal.example'], deny: ['~/work-secrets'], write: ['~/.cargo'] }, 'clone');
   assert.equal(box.dir, dir);
   const cache = join(config.stateDir, 'cache');
   assert.deepEqual(box.writable, [dir, join(root, 'clone', '.git'), cache, join(home, '.cargo')]);
   assert.ok(!box.writable.some((path) => path.startsWith(home) && path !== join(home, '.cargo')), 'nothing in the home directory is writable unless the config says so');
-  // A worktree commits into the checkout's git data, but git's config and hooks there are what batman's own git would run.
+  // A worktree commits into the checkout's git data, but git's config and hooks there are what stoXastic's own git would run.
   assert.deepEqual(box.locked, [join(root, 'clone', '.git', 'config'), join(root, 'clone', '.git', 'hooks')]);
   // Package managers are pointed at a cache the workers share, not at yours.
   assert.deepEqual(box.env, { XDG_CACHE_HOME: cache, npm_config_cache: join(cache, 'npm'), PIP_CACHE_DIR: join(cache, 'pip') });
@@ -41,7 +41,7 @@ test('a ticket is confined to its directory, with credentials, the .env file and
   assert.equal(sandboxFor(dir, { ...config, sandbox: { ...config.sandbox, enabled: false } }, home), undefined);
 });
 
-test('the same confinement is given to the worker\'s shell and to commands batman runs', () => {
+test('the same confinement is given to the worker\'s shell and to commands stoXastic runs', () => {
   const { box } = place();
   const session = sessionSettings(box);
   assert.equal(session.enabled, true);
@@ -61,7 +61,7 @@ test('file tools may write only inside the ticket, and not into git\'s own data'
   assert.deepEqual(guard('Write', { file_path: join(dir, 'src/new.ts') }, box), { allow: true });
   assert.deepEqual(guard('Edit', { file_path: 'src/relative.ts' }, box), { allow: true });
   for (const [tool, input] of [
-    ['Write', { file_path: join(root, 'batman.config.json') }],
+    ['Write', { file_path: join(root, 'stoxastic.config.json') }],
     ['Edit', { file_path: '../t2-other/src/a.ts' }],
     ['NotebookEdit', { notebook_path: '/etc/hosts' }],
     ['Write', { file_path: join(dir, '.git/hooks/pre-push') }],
@@ -144,12 +144,12 @@ test('the startup check catches a sandbox that does not confine', async () => {
 });
 
 // The real thing. macOS has its sandbox built in; on Linux it needs bubblewrap, which CI images may not allow.
-const real = process.platform === 'darwin' || process.env.BATMAN_TEST_SANDBOX === '1';
+const real = process.platform === 'darwin' || process.env.STOXASTIC_TEST_SANDBOX === '1';
 
 test('on this machine, a confined command can write its directory and cannot read or write beside it', { skip: !real }, async () => {
   assert.equal(await sandboxProbe(), "commands are confined to each ticket's directory");
 
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'batman-confined-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stoxastic-confined-')));
   const dir = join(root, 'state/work/t1');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, 'state/state.json'), '{}');

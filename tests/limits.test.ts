@@ -9,9 +9,9 @@ import { emptyState, type Ticket } from '../src/core/model.ts';
 import { Meter } from '../src/executor/meter.ts';
 
 function limitsOf(limits?: object) {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-limits-'));
-  writeFileSync(join(dir, 'batman.config.json'), JSON.stringify(limits ? { limits } : {}));
-  return loadConfig(join(dir, 'batman.config.json'), {}).limits;
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-limits-'));
+  writeFileSync(join(dir, 'stoxastic.config.json'), JSON.stringify(limits ? { limits } : {}));
+  return loadConfig(join(dir, 'stoxastic.config.json'), {}).limits;
 }
 
 test('every limit is on unless the config says otherwise; null removes one', () => {

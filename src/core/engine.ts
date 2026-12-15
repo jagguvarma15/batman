@@ -147,7 +147,7 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
     running: false,
     createdAt: now,
   };
-  ticket.branch = `batman/${ticket.name}`;
+  ticket.branch = `stoxastic/${ticket.name}`;
   state.tickets[id] = ticket;
   addInput(state, ticket, 'request', trigger.actor.id, text, now, trigger.id);
   // Confirm once; after this the agent stays quiet until a person can use a result.
@@ -291,7 +291,7 @@ export function disprove(state: State, ticketId: string, findings: string, round
   ticket.proofRounds = round;
   ticket.reports.push({ kind: 'progress', summary: `Said ready, but the proof failed (round ${round} of ${rounds}).`, at: now });
   const text = `You reported this work ready. Before anyone was told, it was checked, and it did not pass:\n\n${findings}\n\nFix what is listed, then report ready again. If a finding is wrong, say why in your report instead of working around it.`;
-  addInput(state, ticket, 'proof', 'batman', text, now);
+  addInput(state, ticket, 'proof', 'stoxastic', text, now);
   return true;
 }
 
@@ -306,7 +306,7 @@ export function proven(state: State, ticketId: string, digest?: string): void {
 export function interrupt(state: State, ticketId: string, why: string, now = clock()): void {
   const ticket = state.tickets[ticketId];
   if (!ticket || ticket.state !== 'open') return;
-  addInput(state, ticket, 'recovery', 'batman', `Your previous turn was stopped: ${why}. Check the state of your directory and continue.`, now);
+  addInput(state, ticket, 'recovery', 'stoxastic', `Your previous turn was stopped: ${why}. Check the state of your directory and continue.`, now);
 }
 
 /** After a restart: a turn that was running when the process died is delivered a note and runs again. */
@@ -315,7 +315,7 @@ export function recover(state: State, now = clock()): string[] {
   for (const ticket of interrupted) {
     ticket.running = false;
     if (ticket.state === 'open') {
-      addInput(state, ticket, 'recovery', 'batman', 'Your previous turn was interrupted by a restart. Check the state of your directory and continue.', now);
+      addInput(state, ticket, 'recovery', 'stoxastic', 'Your previous turn was interrupted by a restart. Check the state of your directory and continue.', now);
     }
   }
   return interrupted.map((ticket) => ticket.id);

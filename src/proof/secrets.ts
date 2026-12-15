@@ -20,7 +20,7 @@ const SHAPES: Array<[RegExp, string]> = [
 
 /**
  * Look for secrets in the lines a change adds. `diff` is a unified diff;
- * `known` holds the values of batman's own keys, which must never appear in a
+ * `known` holds the values of stoXastic's own keys, which must never appear in a
  * change whatever they look like.
  */
 export function scan(diff: string, known: string[] = []): Leak[] {
@@ -41,7 +41,7 @@ export function scan(diff: string, known: string[] = []): Leak[] {
     }
     if (text.startsWith('+')) {
       const added = text.slice(1);
-      const what = values.some((value) => added.includes(value)) ? "one of batman's own keys" : SHAPES.find(([shape]) => shape.test(added))?.[1];
+      const what = values.some((value) => added.includes(value)) ? "one of stoXastic's own keys" : SHAPES.find(([shape]) => shape.test(added))?.[1];
       if (what) leaks.push({ file, line, what });
       line++;
     } else if (!text.startsWith('-') && !text.startsWith('\\')) {

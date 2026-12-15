@@ -28,14 +28,14 @@ export interface ProofJob {
   request: string;
   /** What the worker said when it reported ready. */
   said: string;
-  /** Values that must never appear in a change: batman's own keys. */
+  /** Values that must never appear in a change: stoXastic's own keys. */
   known: string[];
   signal: AbortSignal;
   spent?(usage: Usage): void;
   called?(call: ToolCall): void;
 }
 
-/** What batman itself established about work a worker called ready. */
+/** What stoXastic itself established about work a worker called ready. */
 export interface Proof {
   pass: boolean;
   /** For the person, when it passed: what was checked, in sentences. */
@@ -56,7 +56,7 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /**
  * Establish whether work a worker called ready is ready: no secret in the
- * change, the checks pass when batman runs them, and a session that saw none
+ * change, the checks pass when stoXastic runs them, and a session that saw none
  * of the work finds nothing that must be fixed. Resolves with undefined when
  * there is nothing to prove: nothing changed and nothing is to be run, or this
  * very change has already passed.
@@ -78,7 +78,7 @@ export async function prove(settings: ProofSettings, executor: Executor, job: Pr
 
   const results = await runChecks(settings.checks, job.exec, settings.checkMinutes, job.signal);
   for (const result of results.filter((check) => !check.ok)) {
-    findings.push(`The check \`${result.command}\` failed when batman ran it:\n${result.output}`);
+    findings.push(`The check \`${result.command}\` failed when stoXastic ran it:\n${result.output}`);
     failed.push(`check: ${result.command}`);
   }
   if (results.length && results.every((check) => check.ok)) checked.push(`${results.map((check) => `\`${check.command}\``).join(', ')} passed.`);

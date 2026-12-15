@@ -33,7 +33,7 @@ const settings = z
 
 const schema = z.object({
   /** Where state, the local inbox and ticket directories live. */
-  stateDir: z.string().default('.batman'),
+  stateDir: z.string().default('.stoxastic'),
   /** How many tickets may have a turn running at once. */
   concurrency: z.number().int().min(1).default(2),
   pollSeconds: z.number().min(1).default(30),
@@ -49,7 +49,7 @@ const schema = z.object({
     })
     .strict()
     .prefault({}),
-  /** What batman learns about the repository it works on. */
+  /** What stoXastic learns about the repository it works on. */
   knowledge: z
     .object({
       /** Learn the repository before the first ticket, when nothing is known of it yet. */
@@ -57,7 +57,7 @@ const schema = z.object({
     })
     .strict()
     .prefault({}),
-  /** What batman establishes for itself before a person is told work is ready. */
+  /** What stoXastic establishes for itself before a person is told work is ready. */
   proof: z
     .object({
       /** Shell commands that must pass in the ticket's directory, such as "npm test". */
@@ -74,11 +74,11 @@ const schema = z.object({
   /** What a worker's commands and file tools are confined to. */
   sandbox: z
     .object({
-      /** Off means workers run commands as you, unconfined. batman says so at every start. */
+      /** Off means workers run commands as you, unconfined. stoXastic says so at every start. */
       enabled: z.boolean().default(true),
       /** Hosts a worker's commands may reach, besides GitHub and the package registries. */
       network: z.array(z.string()).default([]),
-      /** Paths no worker may read, besides the built-in credential stores, the .env file and batman's state. */
+      /** Paths no worker may read, besides the built-in credential stores, the .env file and stoXastic's state. */
       deny: z.array(z.string()).default([]),
       /** Paths a worker's commands may write, besides its own directory and the package caches. */
       write: z.array(z.string()).default([]),
@@ -139,7 +139,7 @@ const schema = z.object({
         .object({
           /** owner/name */
           repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
-          /** The text that addresses the agent in a comment, such as "@batman". */
+          /** The text that addresses the agent in a comment, such as "@stoxastic". */
           mention: z.string().min(2),
           /** GitHub logins that may ask for work. */
           allow: z.array(z.string()),
@@ -156,7 +156,7 @@ export type Config = z.infer<typeof schema> & {
   home: string;
 };
 
-export const CONFIG_FILE = 'batman.config.json';
+export const CONFIG_FILE = 'stoxastic.config.json';
 
 /** The directory a config file lives in. Its .env and its own providers/ are read from there. */
 export const configDir = (path = CONFIG_FILE) => resolve(path, '..');
@@ -164,7 +164,7 @@ export const configDir = (path = CONFIG_FILE) => resolve(path, '..');
 /**
  * Read KEY=value lines from a .env file into the environment. A variable that
  * is already set keeps its value, so the shell always wins over the file.
- * Returns the names the file sets: they are batman's own, and no worker is given them.
+ * Returns the names the file sets: they are stoXastic's own, and no worker is given them.
  */
 export function loadEnv(file: string, env: Record<string, string | undefined> = process.env): string[] {
   if (!existsSync(file)) return [];
@@ -181,10 +181,10 @@ export function loadConfig(path = CONFIG_FILE, env: Record<string, string | unde
   const config = schema.parse(raw);
   const { models } = config;
   if (config.executor.model && !models.settings.claude?.model) models.settings.claude = { ...models.settings.claude, model: config.executor.model };
-  // For one run: BATMAN_PROVIDER=ollama,openrouter BATMAN_MODEL=qwen3-coder batman run
-  if (env.BATMAN_PROVIDER) models.use = env.BATMAN_PROVIDER.split(',').map((name) => name.trim()).filter(Boolean);
+  // For one run: STOXASTIC_PROVIDER=ollama,openrouter STOXASTIC_MODEL=qwen3-coder stoxastic run
+  if (env.STOXASTIC_PROVIDER) models.use = env.STOXASTIC_PROVIDER.split(',').map((name) => name.trim()).filter(Boolean);
   const first = models.use[0];
-  if (env.BATMAN_MODEL && first) models.settings[first] = { ...models.settings[first], model: env.BATMAN_MODEL };
+  if (env.STOXASTIC_MODEL && first) models.settings[first] = { ...models.settings[first], model: env.STOXASTIC_MODEL };
   // Relative to the config file, so the CLI works from any directory with --config.
   const here = (path: string) => resolve(file, '..', path);
   const github = config.sources.github;
@@ -199,7 +199,7 @@ export function loadConfig(path = CONFIG_FILE, env: Record<string, string | unde
 export function exampleConfig(): string {
   return `${JSON.stringify(
     {
-      stateDir: '.batman',
+      stateDir: '.stoxastic',
       concurrency: 2,
       pollSeconds: 30,
       limits: { turnMinutes: 60, ticketTokens: 20_000_000, dailyTokens: 200_000_000 },
@@ -209,7 +209,7 @@ export function exampleConfig(): string {
       models: { use: ['claude'], settings: { claude: { model: 'claude-opus-5-5' } }, roles: { survey: { effort: 'low' } } },
       sources: {
         local: { allow: [userInfo().username] },
-        github: { repo: 'OWNER/REPO', mention: '@batman', allow: ['your-github-login'], checkout: '../path/to/a/clone' },
+        github: { repo: 'OWNER/REPO', mention: '@stoxastic', allow: ['your-github-login'], checkout: '../path/to/a/clone' },
       },
     },
     null,

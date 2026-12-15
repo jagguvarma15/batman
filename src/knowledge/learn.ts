@@ -31,7 +31,7 @@ export interface LearnOptions {
 
 /**
  * Learn a repository: a read-only session surveys a fresh worktree of it, then
- * batman runs every command the survey proposed in that worktree, confined as
+ * stoXastic runs every command the survey proposed in that worktree, confined as
  * a worker would be, and keeps the ones that pass. The result is saved for
  * every later turn.
  */

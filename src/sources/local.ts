@@ -13,7 +13,7 @@ interface Line {
 }
 
 /**
- * Requests typed at the command line. `batman ask` appends a line to the inbox
+ * Requests typed at the command line. `stoxastic ask` appends a line to the inbox
  * file; the running agent reads it. Every message is a direct message.
  */
 export class LocalSource implements Source {
@@ -28,7 +28,7 @@ export class LocalSource implements Source {
     this.replies = join(stateDir, 'replies.jsonl');
   }
 
-  /** Called by `batman ask`, usually from another process. Returns the thread it wrote to. */
+  /** Called by `stoxastic ask`, usually from another process. Returns the thread it wrote to. */
   ask(text: string, actor: string, thread?: string): string {
     const id = randomUUID().slice(0, 8);
     const line: Line = { id, thread: thread ?? `local/${id}`, actor, text, at: new Date().toISOString() };

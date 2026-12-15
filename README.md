@@ -1,6 +1,8 @@
-# batman
+# stoXastic
 
-A proactive coding agent. It listens where your team already talks, takes a request from someone allowed to ask, works on it alone in its own Claude session and git worktree, opens a pull request, follows its CI and review, and answers in the same conversation when there is a result. People merge; batman never does.
+Said "stochastic". The X is the Greek letter chi (χ), as in arXiv. The command, the config file and every path are lowercase: `stoxastic`.
+
+A proactive coding agent. It listens where your team already talks, takes a request from someone allowed to ask, works on it alone in its own Claude session and git worktree, opens a pull request, follows its CI and review, and answers in the same conversation when there is a result. People merge; stoXastic never does.
 
 One principle decides every design question: **take as little human attention as possible, and give as much value as possible.**
 
@@ -19,20 +21,20 @@ npm install
 ```
 
 ```bash
-bin/batman.js ask "create a file named hello.txt containing the word batman"
+bin/stoxastic.js ask "create a file named hello.txt containing the word stoxastic"
 ```
 
 ```bash
-bin/batman.js once
+bin/stoxastic.js once
 ```
 
 `once` processes what is waiting and exits. `run` keeps listening. `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
 
-Without a config file, batman listens only to `batman ask`, allows only your OS user, and keeps everything under `.batman/`.
+Without a config file, stoXastic listens only to `stoxastic ask`, allows only your OS user, and keeps everything under `.stoxastic/`.
 
 ### Before it starts
 
-`run` and `once` check their setup first. If anything fails, they refuse to start, so nobody is told "On it" by an agent that cannot work. `batman check` runs the same checks on their own:
+`run` and `once` check their setup first. If anything fails, they refuse to start, so nobody is told "On it" by an agent that cannot work. `stoxastic check` runs the same checks on their own:
 
 - **Model**: one real request to each configured provider and each model a role names, in which the model must call a tool. This catches an expired login, which stored credentials would not show, and a model that cannot call tools, which cannot work a ticket. One working provider is enough to start; the others are passed over until they recover.
 - **GitHub** (when configured): `gh` is logged in, and its account can see and push to the repository.
@@ -44,40 +46,40 @@ Each failure comes with its fix. `--no-check` skips the checks.
 ## Listening to GitHub
 
 ```bash
-bin/batman.js init
+bin/stoxastic.js init
 ```
 
-Edit `batman.config.json`:
+Edit `stoxastic.config.json`:
 
 | Setting | Meaning |
 | --- | --- |
 | `sources.github.repo` | The one repository to watch, `owner/name` |
-| `sources.github.mention` | The text that addresses the agent in an issue or comment, such as `@batman` |
+| `sources.github.mention` | The text that addresses the agent in an issue or comment, such as `@stoxastic` |
 | `sources.github.allow` | The GitHub logins that may ask for work, and whose review comments reach the work. Start with one |
-| `sources.github.checkout` | A local clone of the repository. Each ticket gets a git worktree from it on its own branch, `batman/<ticket>` |
-| `executor.prepare` | Optional shell command that replaces the worktree, run once per ticket. It receives `BATMAN_DIR`, `BATMAN_NAME`, `BATMAN_TICKET` and `BATMAN_BRANCH` |
+| `sources.github.checkout` | A local clone of the repository. Each ticket gets a git worktree from it on its own branch, `stoxastic/<ticket>` |
+| `executor.prepare` | Optional shell command that replaces the worktree, run once per ticket. It receives `STOXASTIC_DIR`, `STOXASTIC_NAME`, `STOXASTIC_TICKET` and `STOXASTIC_BRANCH` |
 | `executor.allowedTools` | The only tools a worker may use. Anything else is denied without asking |
 | `executor.disallowedTools` | Denied even when allowed. By default: merging, force-pushing, and pushing to `main` or `master` |
 | `models` | Where the model runs. See [Choosing where the model runs](#choosing-where-the-model-runs) |
 | `limits` | How long a turn may run and how many tokens the work may use. See [Limits](#limits) |
 | `concurrency`, `pollSeconds`, `stateDir` | As named |
 
-batman reads, comments and opens pull requests through the `gh` CLI, as whatever account `gh` is logged in to. Give it a dedicated account if you can: everything it posts is posted under that name.
+stoXastic reads, comments and opens pull requests through the `gh` CLI, as whatever account `gh` is logged in to. Give it a dedicated account if you can: everything it posts is posted under that name.
 
 ### From request to merged pull request
 
-1. Someone allowed comments `@batman fix the flaky login test` on an issue (or runs `batman ask`). batman answers once: "On it. Tracking this as T1."
-2. The worker gets a worktree on `batman/t1-fix-the-flaky-login-test`, makes the change, pushes, and opens a draft pull request. batman links the pull request to T1 by its branch, not by the worker's word.
-3. CI results on the pull request wake the worker. A failure gets fixed and pushed. On a pass, the worker says the work is ready, and batman [checks that for itself](#proof-before-ready). Only then is the pull request taken out of draft, and "T1 is ready" posted with the link.
+1. Someone allowed comments `@stoxastic fix the flaky login test` on an issue (or runs `stoxastic ask`). stoXastic answers once: "On it. Tracking this as T1."
+2. The worker gets a worktree on `stoxastic/t1-fix-the-flaky-login-test`, makes the change, pushes, and opens a draft pull request. stoXastic links the pull request to T1 by its branch, not by the worker's word.
+3. CI results on the pull request wake the worker. A failure gets fixed and pushed. On a pass, the worker says the work is ready, and stoXastic [checks that for itself](#proof-before-ready). Only then is the pull request taken out of draft, and "T1 is ready" posted with the link.
 4. Review comments from allowed people reach the same worker, which answers them in new commits.
-5. When a person merges or closes the pull request, T1 ends. `batman status` lists pull requests awaiting review under "Needs you".
+5. When a person merges or closes the pull request, T1 ends. `stoxastic status` lists pull requests awaiting review under "Needs you".
 
 ### Proof before ready
 
-A worker saying its work is ready is a claim. batman checks the claim itself, and a person hears "ready" only when it holds:
+A worker saying its work is ready is a claim. stoXastic checks the claim itself, and a person hears "ready" only when it holds:
 
-1. **No secret is in the change.** The lines the change adds are searched for the shapes of keys (private keys, AWS, GitHub, Anthropic, OpenAI, Stripe, Slack and Google keys) and for the values of batman's own keys.
-2. **The checks pass when batman runs them.** `proof.checks` lists commands, such as `["npm run check"]`. batman runs each in the ticket's directory, inside [the sandbox](#the-sandbox).
+1. **No secret is in the change.** The lines the change adds are searched for the shapes of keys (private keys, AWS, GitHub, Anthropic, OpenAI, Stripe, Slack and Google keys) and for the values of stoXastic's own keys.
+2. **The checks pass when stoXastic runs them.** `proof.checks` lists commands, such as `["npm run check"]`. stoXastic runs each in the ticket's directory, inside [the sandbox](#the-sandbox).
 3. **A second session finds nothing that must be fixed.** A fresh session, which has seen none of the work, is given the request, the change and the check results. It can read the directory. It has no shell and no tool that writes. It judges whether the change does what was asked and all of it, does anything that was not asked, is correct, and is tested. Only a finding it marks `must-fix` sends the work back; what it marks `should-fix` is passed on to you.
 
 When something fails, the worker gets the findings back in the same session, and nobody is told. When all of it holds, the message says what was checked:
@@ -95,7 +97,7 @@ https://github.com/acme/app/pull/12
 | `proof.rounds` | 3 | How many times in a row work may fail before you are told it is blocked, with what still fails. Your reply starts a new count |
 | `proof.checkMinutes` | 15 | How long one check command may run |
 
-- **A worker cannot promote its own work.** It opens its pull request as a draft, and `gh pr ready` is denied to it. batman takes the pull request out of draft when the proof passes.
+- **A worker cannot promote its own work.** It opens its pull request as a draft, and `gh pr ready` is denied to it. stoXastic takes the pull request out of draft when the proof passes.
 - **A review that cannot be had does not block the work, and is never passed off as one.** If the reviewing session fails twice, the message says `The change was not reviewed`, and why.
 - **The review counts toward the limits**, in time and in tokens. A change that has passed is not proven again until it changes.
 - **The reviewer is a model too.** It catches what a fresh reader catches; it is not a guarantee. Give it [a model of its own](#a-model-for-each-kind-of-session), different from the worker's. Set `proof.checks`: a test that fails is worth more than a review that passes.
@@ -108,24 +110,24 @@ Nobody watches a worker, so three limits bound it. All are on by default.
 | --- | --- | --- |
 | `limits.turnMinutes` | 60 | How long one turn may run |
 | `limits.ticketTokens` | 20,000,000 | The tokens one ticket may use, across its turns |
-| `limits.dailyTokens` | 200,000,000 | The tokens all tickets together may use in one day, by the clock of the machine batman runs on |
+| `limits.dailyTokens` | 200,000,000 | The tokens all tickets together may use in one day, by the clock of the machine stoXastic runs on |
 
 Set one to `null` to remove it. Tokens count everything the model reads and writes. A worker sends its whole conversation again with every step, so a long turn uses millions of tokens, most of them read from cache at a lower price. The count is the same for every provider, which a price would not be.
 
 - **A turn that reaches its time limit, or a ticket that uses up its tokens, is paused.** The turn is stopped where it is, and the thread is told once: `T1 is paused: ... Reply here to let it continue.` Nothing runs on the ticket until an allowed person replies there. A CI result does not wake it. The reply lets it run again, with its tokens counted from zero, and the worker is told its last turn was cut short.
-- **When the day's tokens are used up, everything waits for the next day.** Running turns stop, no turn starts, and no ticket is paused or blamed. The log and `batman status` say so. The stopped work picks up by itself the next day.
-- **A stopped turn is still counted.** So is a turn cut off by `batman stop` or by shutting batman down. The count is taken from each model response as it ends, not from the turn's total at the end.
+- **When the day's tokens are used up, everything waits for the next day.** Running turns stop, no turn starts, and no ticket is paused or blamed. The log and `stoxastic status` say so. The stopped work picks up by itself the next day.
+- **A stopped turn is still counted.** So is a turn cut off by `stoxastic stop` or by shutting stoXastic down. The count is taken from each model response as it ends, not from the turn's total at the end.
 
 ### The sandbox
 
-A worker's request comes from an issue, and the code it runs comes from a repository. Neither is trusted with your machine. Each worker is confined to its own ticket: its shell by the operating system (Seatbelt on macOS, bubblewrap on Linux), its file tools by batman. This is on by default.
+A worker's request comes from an issue, and the code it runs comes from a repository. Neither is trusted with your machine. Each worker is confined to its own ticket: its shell by the operating system (Seatbelt on macOS, bubblewrap on Linux), its file tools by stoXastic. This is on by default.
 
 | | A worker can | A worker cannot |
 | --- | --- | --- |
 | Write | Its own directory, its commits in the checkout, a package cache the workers share, a temporary directory | Anything else. Nothing in your home directory, and not the checkout's git config or hooks, which git would run as you |
-| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, the `.env` next to the config, batman's state, and other tickets' directories |
+| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, the `.env` next to the config, stoXastic's state, and other tickets' directories |
 | Reach | GitHub, the npm and PyPI registries, and services on this machine | Every other host |
-| See in its environment | The variables of the shell that started batman | Provider keys, everything `.env` sets, and what the worker itself uses to reach its model |
+| See in its environment | The variables of the shell that started stoXastic | Provider keys, everything `.env` sets, and what the worker itself uses to reach its model |
 
 ```json
 "sandbox": { "network": ["internal.example.com"], "deny": ["~/work/secrets"], "write": ["~/.cargo"] }
@@ -133,36 +135,36 @@ A worker's request comes from an issue, and the code it runs comes from a reposi
 
 `network` adds hosts, `deny` adds places no worker may read, and `write` adds places its commands may write.
 
-- **The same confinement holds for commands batman runs on a worker's code**, such as the eval suite's checks. Otherwise a worker could write a test that batman then runs as you.
-- **It is proven at every start, not assumed.** The Sandbox check runs a command inside the sandbox that must be able to write its own directory and must fail to read or write beside it. If the machine cannot confine, batman refuses to start.
+- **The same confinement holds for commands stoXastic runs on a worker's code**, such as the eval suite's checks. Otherwise a worker could write a test that stoXastic then runs as you.
+- **It is proven at every start, not assumed.** The Sandbox check runs a command inside the sandbox that must be able to write its own directory and must fail to read or write beside it. If the machine cannot confine, stoXastic refuses to start.
 - **A command cannot leave it.** A worker's request to run a command outside the sandbox is refused.
 - **Linux** needs `bubblewrap`, `socat` and `ripgrep` installed. The sandbox has been run on macOS only so far.
-- **`"sandbox": { "enabled": false }` turns it off.** Workers then run commands as you, and batman says so at every start.
+- **`"sandbox": { "enabled": false }` turns it off.** Workers then run commands as you, and stoXastic says so at every start.
 
 What it does not do:
 
-- **A worker can use your `gh` login.** It has to push and open pull requests, and the keychain is closed to it, so it is handed the login's token. It can do on GitHub what that account can. Give batman a GitHub account of its own, with a token limited to the repositories it works on, in `GH_TOKEN`.
+- **A worker can use your `gh` login.** It has to push and open pull requests, and the keychain is closed to it, so it is handed the login's token. It can do on GitHub what that account can. Give stoXastic a GitHub account of its own, with a token limited to the repositories it works on, in `GH_TOKEN`.
 - **An allowed host can be sent anything a worker can read.** That includes GitHub. Add what matters to `sandbox.deny`.
-- **Variables exported in the shell that starts batman reach workers**, apart from provider keys. Start batman from a shell that holds nothing a worker should not see.
+- **Variables exported in the shell that starts stoXastic reach workers**, apart from provider keys. Start stoXastic from a shell that holds nothing a worker should not see.
 - **Services listening on this machine are reachable**, because tests start servers and talk to them.
 - **On macOS, commands can talk to the system's certificate service.** `gh` cannot verify GitHub's certificate otherwise.
 - **Tools you add to `executor.allowedTools` are not confined by it.** `WebFetch`, for one, runs outside the sandbox and can reach any host. The default tools are all confined.
 
-## What batman knows about a repository
+## What stoXastic knows about a repository
 
-A worker that starts cold spends its first turn finding out how the repository is built and tested. batman finds that out once, checks it, and tells every worker.
+A worker that starts cold spends its first turn finding out how the repository is built and tested. stoXastic finds that out once, checks it, and tells every worker.
 
 ### Learning it
 
 ```bash
-bin/batman.js learn
+bin/stoxastic.js learn
 ```
 
 1. A read-only session surveys a fresh worktree of the default branch: the README, the manifests, the task files, the CI workflows. It answers with a summary, the layout, the setup commands, the check commands, the conventions and the hazards.
-2. **batman then runs every setup and check command it proposed, on that fresh worktree, inside [the sandbox](#the-sandbox), and keeps only the ones that pass.** A command the survey invented, or one a README planted, is thrown away, and `batman learn` shows it under "Proposed, but did not pass".
-3. The result is saved in `.batman/knowledge/repo.json`. Edit it by hand if you know better. `batman learn --show` prints it.
+2. **stoXastic then runs every setup and check command it proposed, on that fresh worktree, inside [the sandbox](#the-sandbox), and keeps only the ones that pass.** A command the survey invented, or one a README planted, is thrown away, and `stoxastic learn` shows it under "Proposed, but did not pass".
+3. The result is saved in `.stoxastic/knowledge/repo.json`. Edit it by hand if you know better. `stoxastic learn --show` prints it.
 
-With a GitHub checkout configured, this happens by itself before the first ticket, when nothing is known yet. `"knowledge": { "auto": false }` leaves it to you. `batman learn --dir <clone>` learns a repository that is not the configured checkout. A check that fails on the default branch as it stands is not kept, so learn from a branch that passes.
+With a GitHub checkout configured, this happens by itself before the first ticket, when nothing is known yet. `"knowledge": { "auto": false }` leaves it to you. `stoxastic learn --dir <clone>` learns a repository that is not the configured checkout. A check that fails on the default branch as it stands is not kept, so learn from a branch that passes.
 
 What is learned is used three ways:
 
@@ -175,7 +177,7 @@ What is learned is used three ways:
 A worker that learns something the hard way records it with its `remember` tool: one or two sentences, true of the repository whatever the task.
 
 ```bash
-bin/batman.js notes
+bin/stoxastic.js notes
 ```
 
 ```
@@ -185,7 +187,7 @@ N2  waiting for T4 to be merged
     Generated files under src/gen must not be edited by hand.
 ```
 
-**A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `batman notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
+**A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `stoxastic notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
 
 ## Choosing where the model runs
 
@@ -204,16 +206,16 @@ The worker is always the Claude Agent SDK: one agent loop, one set of tools, one
 `use` is the order of preference. Keys never go in the config. They are read from the environment and from a `.env` file next to the config; [`.env.example`](.env.example) lists every variable. A variable already set in your shell wins over the file.
 
 ```bash
-bin/batman.js providers
+bin/stoxastic.js providers
 ```
 
 lists every provider, which are in use, and what each still needs.
 
 ```bash
-bin/batman.js check --provider ollama --model qwen3-coder
+bin/stoxastic.js check --provider ollama --model qwen3-coder
 ```
 
-tests one provider without editing the config. `BATMAN_PROVIDER` (a name, or several with commas) and `BATMAN_MODEL` do the same for `run` and `once`.
+tests one provider without editing the config. `STOXASTIC_PROVIDER` (a name, or several with commas) and `STOXASTIC_MODEL` do the same for `run` and `once`.
 
 | Provider | Reached | Set | Start it with |
 | --- | --- | --- | --- |
@@ -237,7 +239,7 @@ Only `claude` and `anthropic` come with a default model. For every other provide
 
 ### A model for each kind of session
 
-batman runs three kinds of session, and each can have its own model:
+stoXastic runs three kinds of session, and each can have its own model:
 
 | Role | What it does | Worth giving |
 | --- | --- | --- |
@@ -255,7 +257,7 @@ batman runs three kinds of session, and each can have its own model:
 }
 ```
 
-A role takes `use` (its providers, in order), `model` (for the first of them) and `effort` (`low` to `max`). What a role leaves out is as for every session, and a role you do not mention runs where everything runs. `batman check` tests every model a role names.
+A role takes `use` (its providers, in order), `model` (for the first of them) and `effort` (`low` to `max`). What a role leaves out is as for every session, and a role you do not mention runs where everything runs. `stoxastic check` tests every model a role names.
 
 Inside a turn, the worker hands its searching to an `explore` agent that can only read, so its own context stays for the work. That agent runs on the provider's `smallModel` when the settings name one.
 
@@ -263,12 +265,12 @@ A worker is offered exactly the tools in `executor.allowedTools`. Tools it may n
 
 ### The model router
 
-Providers other than Claude Code's own are reached through a router inside batman (`src/router/`). It listens on this machine only and speaks the Anthropic Messages API to the worker.
+Providers other than Claude Code's own are reached through a router inside stoXastic (`src/router/`). It listens on this machine only and speaks the Anthropic Messages API to the worker.
 
 - **Passed through**: the provider already speaks that API. The router swaps in the real key and, for providers that serve other models, the model name. Prompt caching and thinking pass untouched.
 - **Translated**: the provider speaks the OpenAI Chat Completions API. The router converts each request and streams the answer back in Anthropic's form. Text, images, tool calls and tool results cross over. Prompt-caching controls, extended thinking, documents and Anthropic's server-side tools (such as web search) do not; that API has no place for them.
 
-**Keys stay out of the worker.** A worker runs shell commands a model chose. Its environment has every provider key removed, and for a routed provider it holds only the router's local address and a random token that stops working when its turn ends. The real key never leaves the batman process. Two limits: with `claude` and an `ANTHROPIC_API_KEY`, and with the cloud providers, Claude Code needs the credentials itself, so the worker's shell can see them as before.
+**Keys stay out of the worker.** A worker runs shell commands a model chose. Its environment has every provider key removed, and for a routed provider it holds only the router's local address and a random token that stops working when its turn ends. The real key never leaves the stoXastic process. Two limits: with `claude` and an `ANTHROPIC_API_KEY`, and with the cloud providers, Claude Code needs the credentials itself, so the worker's shell can see them as before.
 
 **Failover.** When a provider fails (a refused key, no quota, nobody answering, a server error) and the worker has reported nothing, the turn runs again on the next provider in `use`. The failed one is passed over for `models.cooldownSeconds` (300 by default). Work that fails on its own merits is not retried elsewhere. A ticket stays on the provider its session lives on while that provider works; when it has to move, the new session gets the ticket's whole history, but not the old session's memory of what it did.
 
@@ -290,22 +292,22 @@ Put a JSON file in a `providers/` folder next to your config. The file's name is
 
 `dialect` is `anthropic` (pass through), `openai` (translate) or `native` (Claude Code reaches it itself). The other fields are described in `src/providers.ts`.
 
-## Measuring batman
+## Measuring stoXastic
 
 Changing a prompt, a model or a limit should be a measured decision. Two things make it one.
 
 ### The trace
 
-Every turn is recorded as it happens in `.batman/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (what failed, and the reviewer's own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
+Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (what failed, and the reviewer's own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
 
 ```bash
-bin/batman.js show T1
+bin/stoxastic.js show T1
 ```
 
 lays one ticket out turn by turn, tool by tool.
 
 ```bash
-bin/batman.js stats
+bin/stoxastic.js stats
 ```
 
 says how each model has done across all tickets: how many it brought to ready, how often its work passed the proof the first time, the tokens per ticket, the time per turn, and how often its tool calls failed.
@@ -313,7 +315,7 @@ says how each model has done across all tickets: how many it brought to ready, h
 ### The eval suite
 
 ```bash
-bin/batman.js eval
+bin/stoxastic.js eval
 ```
 
 runs a set of tasks and scores them. Each task is a small repository, a request, and a check the worker never sees. A task runs the way a real request does: through the local source, the engine, the runtime and the real executor, with your config's models, tools and limits. Nothing is mocked.
@@ -326,7 +328,7 @@ runs a set of tasks and scores them. Each task is a small repository, a request,
 | `--tasks <dir>` | Use your own tasks instead of the built-in ones |
 | `--compare <a.json> <b.json>` | Show what changed between two earlier runs, task by task |
 
-Results are saved under `.batman/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`.
+Results are saved under `.stoxastic/evals/`, next to each task's own state, work and trace, so a failure can be read with `show`.
 
 The ten built-in tasks in `evals/` cover code changes (a bug a test points at, a crash with no test, a feature with tests, a refactor, a rename across files) and the judgement around them:
 
@@ -340,7 +342,7 @@ The ten built-in tasks in `evals/` cover code changes (a bug a test points at, a
 
 A task passes only when its outcome is the expected one and its hidden check passes. Saying "ready" is never enough.
 
-To add a task, make a folder with a `task.json` (`title`, `request`, `expect`, optional `minutes`), a `repo/` to start from, and a `check.sh` that exits 0 when the result is right. A `solution.sh` is optional but worth having: batman's own tests run it to prove the task can be done and that the check fails without it.
+To add a task, make a folder with a `task.json` (`title`, `request`, `expect`, optional `minutes`), a `repo/` to start from, and a `check.sh` that exits 0 when the result is right. A `solution.sh` is optional but worth having: stoXastic's own tests run it to prove the task can be done and that the check fails without it.
 
 ## How it works
 
@@ -368,7 +370,7 @@ The rules that matter:
 - **A ticket follows its pull requests.** Their CI results, merge and close reach it without granting anything new: they wake open work only, and never resume ended work.
 - **Follow-ups need no mention.** An allowed person's later message on a thread with open work goes to that work. On finished work, it resumes the same session under the same Mandate, as long as the person who asked is still allowed.
 - **Stop is final.** An allowed person saying "stop" to the agent ends the work on that thread. Stopped work receives nothing more; new work there needs a new request.
-- **Ready is a claim until batman has proven it.** The worker's word reaches nobody. See [Proof before ready](#proof-before-ready).
+- **Ready is a claim until stoXastic has proven it.** The worker's word reaches nobody. See [Proof before ready](#proof-before-ready).
 - **Limits pause, they do not fail.** A ticket stopped by a limit keeps its session and its place, and waits for a person. See [Limits](#limits).
 - **A turn must end with a report.** One that fails, or ends without reporting, is reported as a failure. The next message retries it.
 - **Restarts are safe.** State is one JSON file written atomically. A turn interrupted by a restart runs again with a note saying so.
@@ -392,4 +394,4 @@ Proactive work from written rules (with an observe-only mode first), a chat Sour
 npm run check
 ```
 
-runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `BATMAN_TEST_SANDBOX=1` is set.
+runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `STOXASTIC_TEST_SANDBOX=1` is set.

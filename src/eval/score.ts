@@ -13,7 +13,7 @@ export interface Score {
   ms: number;
   turns: number;
   tools: number;
-  /** How many times batman sent the work back because it failed its proof. Absent in results from before proof existed. */
+  /** How many times stoXastic sent the work back because it failed its proof. Absent in results from before proof existed. */
   sentBack?: number;
 }
 

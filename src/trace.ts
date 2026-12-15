@@ -8,7 +8,7 @@ export type TraceEvent =
   /** A turn began, with these kinds of input. */
   | { kind: 'start'; inputs: string[] }
   | { kind: 'tool'; name: string; input: string; ok: boolean; ms: number }
-  /** batman checked work its worker called ready. `failed` names what did not pass. */
+  /** stoXastic checked work its worker called ready. `failed` names what did not pass. */
   | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage }
   /** A limit stopped the turn. */
   | { kind: 'stop'; why: string }
@@ -94,7 +94,7 @@ const share = (part: number, whole: number) => (whole ? `${Math.round((100 * par
 
 /**
  * How each model has done, from every trace: how many tickets it brought to
- * ready, how often its work passed batman's proof the first time, and what
+ * ready, how often its work passed stoXastic's proof the first time, and what
  * that cost. A ticket counts for the model that last worked it.
  */
 export function renderStats(traces: Traced[][]): string {

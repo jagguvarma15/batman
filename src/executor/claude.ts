@@ -37,11 +37,11 @@ const withheld = (route: Route, secrets: string[]) => [...new Set([...secrets, .
 /** What a consulted session may use: it reads, and nothing else. */
 const READ_ONLY = ['Read', 'Glob', 'Grep'];
 
-const REPORT_TOOL = 'mcp__batman__report';
-const REMEMBER_TOOL = 'mcp__batman__remember';
+const REPORT_TOOL = 'mcp__stoxastic__report';
+const REMEMBER_TOOL = 'mcp__stoxastic__remember';
 /** The most lessons one turn may record. */
 const MOST_NOTES = 5;
-const READY_TOOL = 'mcp__batman__ready';
+const READY_TOOL = 'mcp__stoxastic__ready';
 
 /** What Claude Code says when its own provider, rather than the work, is the problem. */
 const NATIVE_FAILURE =
@@ -151,7 +151,7 @@ export class ClaudeExecutor implements Executor {
         options: {
           model: route.model,
           tools: [],
-          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [ready] }) },
+          mcpServers: { stoxastic: createSdkMcpServer({ name: 'stoxastic', tools: [ready] }) },
           allowedTools: [READY_TOOL],
           maxTurns: 3,
           settingSources: [],
@@ -177,7 +177,7 @@ export class ClaudeExecutor implements Executor {
     const failure = line.failure();
     const why = failure?.detail ?? error;
     if (why) throw new Error(`${why.replace(/\.$/, '')}. ${this.fix(route, failure)}`.trim());
-    throw new Error(`${describe(route)} answered but did not call a tool. batman needs a model that can call tools; choose another model.`);
+    throw new Error(`${describe(route)} answered but did not call a tool. stoXastic needs a model that can call tools; choose another model.`);
   }
 
   async run(turn: Turn): Promise<TurnResult> {
@@ -239,8 +239,8 @@ export class ClaudeExecutor implements Executor {
           ...(effort && { effort }),
           // Nothing that writes or runs: the session can only read and answer.
           tools: READ_ONLY,
-          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [respond] }) },
-          allowedTools: [...READ_ONLY, `mcp__batman__${job.answer.name}`],
+          mcpServers: { stoxastic: createSdkMcpServer({ name: 'stoxastic', tools: [respond] }) },
+          allowedTools: [...READ_ONLY, `mcp__stoxastic__${job.answer.name}`],
           permissionMode: 'dontAsk',
           settingSources: [],
           persistSession: false,
@@ -341,7 +341,7 @@ export class ClaudeExecutor implements Executor {
           // Only what it may use is offered. A tool offered and then denied costs tokens on every request.
           tools: offered(allowed),
           ...(explore && { agents: explore }),
-          mcpServers: { batman: createSdkMcpServer({ name: 'batman', tools: [report, remember] }) },
+          mcpServers: { stoxastic: createSdkMcpServer({ name: 'stoxastic', tools: [report, remember] }) },
           allowedTools: [...allowed, REPORT_TOOL, REMEMBER_TOOL],
           disallowedTools: this.options.disallowedTools,
           // Nobody is at a keyboard: a tool that is not on the list is denied, never asked about.

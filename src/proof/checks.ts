@@ -14,11 +14,11 @@ export interface Checked {
 export type Exec = (command: string, options?: { timeoutMs?: number; tail?: number; signal?: AbortSignal }) => Promise<string>;
 
 /**
- * How batman runs anything in a worker's directory. The code there is the
+ * How stoXastic runs anything in a worker's directory. The code there is the
  * worker's, so with a sandbox it runs inside the worker's confinement.
  */
 export function execIn(dir: string, box: Sandbox | undefined, confine: Confine = confined): Exec {
-  // A check that runs `node --test` must judge for itself, even when batman's own tests are what started it.
+  // A check that runs `node --test` must judge for itself, even when stoXastic's own tests are what started it.
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   return (command, options = {}) => (box ? confine(command, box, { ...options, env }) : run('sh', ['-c', command], { cwd: dir, env, ...options }));
 }

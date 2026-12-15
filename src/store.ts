@@ -14,12 +14,12 @@ export function migrate(raw: { version: number; tickets: Record<string, Record<s
     for (const ticket of Object.values(raw.tickets)) {
       ticket.threads = [ticket.thread];
       delete ticket.thread;
-      ticket.branch = `batman/${ticket.name}`;
+      ticket.branch = `stoxastic/${ticket.name}`;
       ticket.prs = [];
     }
     raw.version = 2;
   }
-  if (raw.version !== 2) throw new Error(`This state file is from a newer batman (version ${raw.version}).`);
+  if (raw.version !== 2) throw new Error(`This state file is from a newer stoXastic (version ${raw.version}).`);
   return raw as unknown as State;
 }
 

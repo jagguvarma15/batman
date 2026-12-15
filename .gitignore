@@ -1,5 +1,5 @@
 node_modules/
-.batman/
-batman.config.json
+.stoxastic/
+stoxastic.config.json
 .env
 *.log

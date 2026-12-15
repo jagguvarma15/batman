@@ -31,7 +31,7 @@ export interface Task extends z.infer<typeof definition> {
   dir: string;
 }
 
-/** The tasks that ship with batman. */
+/** The tasks that ship with stoXastic. */
 export const BUILT_IN_TASKS = join(import.meta.dirname, '../../evals');
 
 export function loadTasks(dir = BUILT_IN_TASKS): Task[] {
@@ -49,17 +49,17 @@ export function loadTasks(dir = BUILT_IN_TASKS): Task[] {
 const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /**
- * The shell command that lays a task's repository out at "$BATMAN_DIR": a copy
+ * The shell command that lays a task's repository out at "$STOXASTIC_DIR": a copy
  * of the fixture as a git repository with one commit, tagged so the check can
  * see what changed since.
  */
 export function stageCommand(task: Task): string {
-  const git = 'git -C "$BATMAN_DIR"';
+  const git = 'git -C "$STOXASTIC_DIR"';
   return [
-    `cp -R ${quote(join(task.dir, 'repo'))} "$BATMAN_DIR"`,
+    `cp -R ${quote(join(task.dir, 'repo'))} "$STOXASTIC_DIR"`,
     `${git} init -q`,
-    `${git} config user.name batman-eval`,
-    `${git} config user.email batman-eval@localhost`,
+    `${git} config user.name stoxastic-eval`,
+    `${git} config user.email stoxastic-eval@localhost`,
     `${git} add -A`,
     `${git} commit -qm fixture`,
     `${git} tag eval-fixture`,
@@ -74,7 +74,7 @@ export function stageCommand(task: Task): string {
 export async function check(task: Task, dir: string, box?: Sandbox): Promise<string | undefined> {
   const script = join(task.dir, 'check.sh');
   if (!existsSync(script)) return undefined;
-  // A check that runs `node --test` must judge for itself, even when batman's own tests are what started it.
+  // A check that runs `node --test` must judge for itself, even when stoXastic's own tests are what started it.
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
   try {
     const options = { cwd: dir, env: { ...env, EVAL_TASK: task.dir }, timeoutMs: 120_000 };

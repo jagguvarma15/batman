@@ -3,10 +3,10 @@ import { run } from '../process.ts';
 import type { Poll, Source } from './source.ts';
 
 /** Hidden in every comment the agent posts, so it recognizes and drops its own messages. */
-export const MARKER = '<!-- batman -->';
+export const MARKER = '<!-- stoxastic -->';
 
 /** The prefix of every branch the agent works on. */
-export const BRANCH_PREFIX = 'batman/';
+export const BRANCH_PREFIX = 'stoxastic/';
 
 export interface GitHubOptions {
   repo: string;

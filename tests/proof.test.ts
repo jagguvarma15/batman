@@ -19,11 +19,11 @@ import { renderTrace, Trace } from '../src/trace.ts';
 
 const GIT = 'git -c user.name=t -c user.email=t@t';
 /** A repository with one commit, as a ticket's directory starts. */
-const REPO = `git init -q "$BATMAN_DIR" && cd "$BATMAN_DIR" && echo 'export const total = (a, b) => a + b;' > total.js && git add -A && ${GIT} commit -q -m start`;
+const REPO = `git init -q "$STOXASTIC_DIR" && cd "$STOXASTIC_DIR" && echo 'export const total = (a, b) => a + b;' > total.js && git add -A && ${GIT} commit -q -m start`;
 
 async function repo(): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'batman-proof-'));
-  await run('sh', ['-c', REPO], { env: { ...process.env, BATMAN_DIR: dir } });
+  const dir = mkdtempSync(join(tmpdir(), 'stoxastic-proof-'));
+  await run('sh', ['-c', REPO], { env: { ...process.env, STOXASTIC_DIR: dir } });
   return dir;
 }
 
@@ -45,14 +45,14 @@ test('a secret is found in the lines a change adds, by place and kind, never by 
     '+-----BEGIN OPENSSH PRIVATE KEY-----',
     '+b3BlbnNzaC1rZXktdjEAAAAA',
   ].join('\n');
-  const leaks = scan(diff, ['batman-router-key-123']);
+  const leaks = scan(diff, ['stoxastic-router-key-123']);
   assert.deepEqual(leaks, [
     { file: 'src/config.js', line: 11, what: 'an AWS access key' },
     { file: 'deploy.pem', line: 1, what: 'a private key' },
   ]);
   assert.ok(!JSON.stringify(leaks).includes(key));
-  // One of batman's own keys is a leak whatever it looks like. A removed line is not.
-  assert.deepEqual(scan('+++ b/a.txt\n@@ -1 +1,2 @@\n context\n+token = batman-router-key-123\n', ['batman-router-key-123']), [{ file: 'a.txt', line: 2, what: "one of batman's own keys" }]);
+  // One of stoXastic's own keys is a leak whatever it looks like. A removed line is not.
+  assert.deepEqual(scan('+++ b/a.txt\n@@ -1 +1,2 @@\n context\n+token = stoxastic-router-key-123\n', ['stoxastic-router-key-123']), [{ file: 'a.txt', line: 2, what: "one of stoXastic's own keys" }]);
   assert.deepEqual(scan(`+++ b/a.txt\n@@ -1,2 +1 @@\n-ghp_${'a'.repeat(36)}\n kept\n`), []);
   assert.deepEqual(scan('+++ b/a.txt\n@@ -0,0 +1 @@\n+const sk = "short";\n', ['', 'abc']), [], 'a short or empty value is not searched for');
 });
@@ -84,7 +84,7 @@ test('the change is everything that differs from where the work started: commits
   assert.deepEqual(scan(`+++ b/brand new.js\t\n@@ -0,0 +1 @@\n+AKIA${'B'.repeat(16)}\n`), [{ file: 'brand new.js', line: 1, what: 'an AWS access key' }]);
   // The worker's index is left as it was.
   assert.match(await run('git', ['-C', dir, 'status', '--short']), /^\?\? "brand new\.js"$/m);
-  assert.equal(await changes(execIn(mkdtempSync(join(tmpdir(), 'batman-plain-')), undefined)), undefined, 'a directory that is not a repository has no change to show');
+  assert.equal(await changes(execIn(mkdtempSync(join(tmpdir(), 'stoxastic-plain-')), undefined)), undefined, 'a directory that is not a repository has no change to show');
 
   // Newer commits merged in from the branch the work goes to are not the worker's change.
   await run('sh', ['-c', `git add -A && ${GIT} commit -q -m work && git checkout -q -b upstream ${base} && echo 'export const theirs = 1;' > theirs.js && git add -A && ${GIT} commit -q -m theirs && git update-ref refs/remotes/origin/main HEAD && git checkout -q - && ${GIT} merge -q --no-edit upstream`], { cwd: dir });
@@ -170,7 +170,7 @@ test('a failing check, a secret or a must-fix each fail the proof, and say what 
   const executor = new Scripted();
   const failing = (await prove({ ...settings, checks: ['echo "expected 2, got 3"; exit 1'] }, executor, await job(dir)))!;
   assert.equal(failing.pass, false);
-  assert.deepEqual(failing.findings, ['The check `echo "expected 2, got 3"; exit 1` failed when batman ran it:\nexpected 2, got 3']);
+  assert.deepEqual(failing.findings, ['The check `echo "expected 2, got 3"; exit 1` failed when stoXastic ran it:\nexpected 2, got 3']);
   assert.deepEqual(failing.failed, ['check: echo "expected 2, got 3"; exit 1']);
   assert.equal(executor.reviews.length, 0, 'work that fails its checks is not reviewed');
 
@@ -204,7 +204,7 @@ test('a review that cannot be had is tried once more, then said plainly, and doe
 });
 
 function setup(proof: Partial<Config['proof']> = {}, limits: Partial<Limits> = {}) {
-  const stateDir = mkdtempSync(join(tmpdir(), 'batman-'));
+  const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-'));
   const config: Config = {
     stateDir,
     concurrency: 2,
@@ -243,12 +243,12 @@ test('work called ready is sent back until it passes, and a person hears only of
   const runtime = new Runtime({ config, sources: [source], executor });
   await runtime.once();
 
-  // The first claim reached nobody. The worker got what batman found, in the same session.
+  // The first claim reached nobody. The worker got what stoXastic found, in the same session.
   assert.deepEqual(replies(), [
     'On it. Tracking this as T1.',
     `T1 is ready: Now it subtracts.\nChecked: \`${CHECK}\` passed. A second session reviewed the change and found nothing that must be fixed.`,
   ]);
-  assert.match(executor.prompts[1]!, /<message kind="Checks on your work" from="batman"[^>]*>\nYou reported this work ready\. Before anyone was told, it was checked, and it did not pass:\n\nThe check `node -e .*` failed when batman ran it:\ntotal\(3, 1\) should be 2\n\nFix what is listed, then report ready again\./);
+  assert.match(executor.prompts[1]!, /<message kind="Checks on your work" from="stoxastic"[^>]*>\nYou reported this work ready\. Before anyone was told, it was checked, and it did not pass:\n\nThe check `node -e .*` failed when stoXastic ran it:\ntotal\(3, 1\) should be 2\n\nFix what is listed, then report ready again\./);
   assert.equal(executor.reviews.length, 1, 'only work that passes its checks is reviewed');
 
   const ticket = runtime.state.tickets.T1!;
@@ -277,7 +277,7 @@ test('work that keeps failing its proof is reported blocked, with what still fai
   const runtime = new Runtime({ config, sources: [Object.assign(local, { promote: async (branch: string) => (promoted.push(branch), true) })], executor });
   await runtime.once();
 
-  assert.deepEqual(replies().slice(1), [`T1 is blocked: the work did not pass its checks after 2 tries. Still failing:\nThe check \`${CHECK}\` failed when batman ran it:\ntotal(3, 1) should be 2`]);
+  assert.deepEqual(replies().slice(1), [`T1 is blocked: the work did not pass its checks after 2 tries. Still failing:\nThe check \`${CHECK}\` failed when stoXastic ran it:\ntotal(3, 1) should be 2`]);
   assert.deepEqual(promoted, [], 'unproven work stays a draft');
   assert.equal(runtime.state.tickets.T1!.state, 'open');
 
@@ -311,7 +311,7 @@ test('ready with nothing changed needs no proof, and a draft that cannot be mark
   local.ask('Check the total.', 'alice');
   const source = Object.assign(local, { promote: async () => Promise.reject(new Error('HTTP 502')) });
   await new Runtime({ config, sources: [source], executor }).once();
-  assert.deepEqual(replies().slice(1), ['T1 is ready: It already subtracts nothing; no change needed.\nIts pull request is still a draft: batman could not mark it ready (HTTP 502).\nhttps://example.test/pr/1']);
+  assert.deepEqual(replies().slice(1), ['T1 is ready: It already subtracts nothing; no change needed.\nIts pull request is still a draft: stoXastic could not mark it ready (HTTP 502).\nhttps://example.test/pr/1']);
   assert.equal(executor.reviews.length, 0);
 });
 
@@ -334,14 +334,14 @@ test('a limit reached while the work is being checked pauses it, and nobody is t
 
 test('the GitHub source takes a pull request out of draft by its branch', async () => {
   const calls: string[][] = [];
-  const github = new GitHubSource({ repo: 'acme/app', mention: '@batman' }, 30, async (args) => {
+  const github = new GitHubSource({ repo: 'acme/app', mention: '@stoxastic' }, 30, async (args) => {
     calls.push(args);
-    if (args.includes('batman/none')) throw new Error('gh pr failed: no pull requests found for branch "batman/none"');
-    if (args.includes('batman/down')) throw new Error('gh pr failed: HTTP 502');
+    if (args.includes('stoxastic/none')) throw new Error('gh pr failed: no pull requests found for branch "stoxastic/none"');
+    if (args.includes('stoxastic/down')) throw new Error('gh pr failed: HTTP 502');
     return '';
   });
-  assert.equal(await github.promote('batman/t1-fix'), true);
-  assert.deepEqual(calls[0], ['pr', 'ready', 'batman/t1-fix', '--repo', 'acme/app']);
-  assert.equal(await github.promote('batman/none'), false);
-  await assert.rejects(github.promote('batman/down'), /HTTP 502/);
+  assert.equal(await github.promote('stoxastic/t1-fix'), true);
+  assert.deepEqual(calls[0], ['pr', 'ready', 'stoxastic/t1-fix', '--repo', 'acme/app']);
+  assert.equal(await github.promote('stoxastic/none'), false);
+  await assert.rejects(github.promote('stoxastic/down'), /HTTP 502/);
 });

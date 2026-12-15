@@ -44,7 +44,7 @@ const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 12, 0, second));
 const ticket = { id: 'T1', title: 'fix the flaky login test', threads: ['local/abc'], state: 'open', usage: { input: 250_000, output: 3000 } } as Ticket;
 
 test('a trace is appended per ticket and read back in order', () => {
-  const trace = new Trace(mkdtempSync(join(tmpdir(), 'batman-trace-')));
+  const trace = new Trace(mkdtempSync(join(tmpdir(), 'stoxastic-trace-')));
   assert.deepEqual(trace.tickets(), []);
   assert.deepEqual(trace.read('T1'), []);
   trace.write('T1', { kind: 'start', inputs: ['request'] }, at(0));
@@ -57,7 +57,7 @@ test('a trace is appended per ticket and read back in order', () => {
 
 const stamped = (events: TraceEvent[]): Traced[] => events.map((event, index) => ({ ...event, at: at(index).toISOString() }));
 
-test('batman show lays a ticket out turn by turn, tool by tool', () => {
+test('stoxastic show lays a ticket out turn by turn, tool by tool', () => {
   const events = stamped([
     { kind: 'start', inputs: ['request'] },
     { kind: 'tool', name: 'Read', input: 'src/login.ts', ok: true, ms: 12 },
@@ -78,7 +78,7 @@ test('batman show lays a ticket out turn by turn, tool by tool', () => {
   assert.match(renderTrace(ticket, []), /Nothing has run on this ticket yet\.$/);
 });
 
-test('batman stats says how each model has done', () => {
+test('stoxastic stats says how each model has done', () => {
   const turn = (outcome: string, model: string, input: number, ms: number, failedCall = false) =>
     stamped([
       { kind: 'start', inputs: ['request'] },

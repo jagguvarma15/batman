@@ -52,7 +52,7 @@ const definition = z
 
 export type Definition = z.infer<typeof definition>;
 
-/** The definitions that ship with batman. */
+/** The definitions that ship with stoXastic. */
 export const BUILT_IN = join(import.meta.dirname, '../providers');
 
 /** Read every definition in the given directories. A later directory replaces an earlier one's provider of the same name. */
@@ -113,7 +113,7 @@ export function resolveRoute(name: string, provider: Definition, settings: Setti
   const baseUrl = (settings.baseUrl ?? (provider.baseUrlEnv ? env[provider.baseUrlEnv] : undefined) ?? provider.baseUrl)?.replace(/\/+$/, '');
   if (provider.dialect !== 'native' && !baseUrl) missing.push(provider.baseUrlEnv ?? `models.settings.${name}.baseUrl`);
   const model = settings.model ?? provider.model ?? '';
-  if (!model) missing.push(`a model name (models.settings.${name}.model in the config, or BATMAN_MODEL)`);
+  if (!model) missing.push(`a model name (models.settings.${name}.model in the config, or STOXASTIC_MODEL)`);
 
   return {
     name,
@@ -156,7 +156,7 @@ export function secretsOf(providers: Record<string, Definition>, own: string[] =
     ...(provider.keyEnv ? [provider.keyEnv] : []),
     ...(provider.dialect === 'native' ? [] : provider.requires),
   ]);
-  // What .env sets is batman's own, whatever it is called. Only a GitHub token is there for a worker's pushes.
+  // What .env sets is stoXastic's own, whatever it is called. Only a GitHub token is there for a worker's pushes.
   const mine = own.filter((name) => name !== 'GH_TOKEN' && name !== 'GITHUB_TOKEN');
   return [...new Set([...names, 'CLAUDE_CODE_OAUTH_TOKEN', ...mine])];
 }
@@ -179,7 +179,7 @@ export function upstreamOf(route: Route): Upstream {
 }
 
 /**
- * The environment a worker runs in. It starts from batman's own, minus
+ * The environment a worker runs in. It starts from stoXastic's own, minus
  * everything that says where model requests go and every provider key, so a
  * stray variable in the operator's shell never picks the endpoint and the
  * worker's shell commands never see a key. What the route needs is then added:

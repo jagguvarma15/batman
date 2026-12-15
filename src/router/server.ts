@@ -99,7 +99,7 @@ export class Router {
       server.once('error', reject);
       // Loopback only: nothing outside this machine can reach it.
       server.listen(0, '127.0.0.1', () => {
-        // The router alone never keeps batman alive.
+        // The router alone never keeps stoXastic alive.
         server.unref();
         this.server = server;
         resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
@@ -141,7 +141,7 @@ export class Router {
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const held = this.held(request);
-    if (!held) return send(response, 401, anthropicError('authentication_error', 'This token is not valid for the batman model router.'));
+    if (!held) return send(response, 401, anthropicError('authentication_error', 'This token is not valid for the stoXastic model router.'));
     const { upstream } = held;
     const url = new URL(request.url ?? '/', 'http://router');
     const path = url.pathname.replace(/\/+$/, '');
@@ -153,7 +153,7 @@ export class Router {
     }
     const counting = path === '/v1/messages/count_tokens';
     if (request.method !== 'POST' || (path !== '/v1/messages' && !counting)) {
-      return send(response, 404, anthropicError('not_found_error', `The batman model router has no ${request.method} ${path}.`));
+      return send(response, 404, anthropicError('not_found_error', `The stoXastic model router has no ${request.method} ${path}.`));
     }
 
     const chunks: Buffer[] = [];
