@@ -32,7 +32,7 @@ test('a ticket is confined to its directory, with credentials, the .env file and
   assert.deepEqual(box.locked, [join(root, 'clone', '.git', 'config'), join(root, 'clone', '.git', 'hooks')]);
   // Package managers are pointed at a cache the workers share, not at yours.
   assert.deepEqual(box.env, { XDG_CACHE_HOME: cache, npm_config_cache: join(cache, 'npm'), PIP_CACHE_DIR: join(cache, 'pip') });
-  for (const closed of [join(home, '.ssh'), join(home, '.aws'), join(home, '.claude'), join(root, '.env'), config.stateDir, join(home, 'work-secrets')]) {
+  for (const closed of [join(home, '.ssh'), join(home, '.aws'), join(home, '.claude'), join(home, 'Library/Application Support/Google/Chrome'), join(home, '.mozilla'), join(root, '.env'), config.stateDir, join(home, 'work-secrets')]) {
     assert.ok(box.unreadable.includes(closed), `${closed} is closed`);
   }
   // The ticket's directory and the cache sit inside the state directory, so they are opened again.
