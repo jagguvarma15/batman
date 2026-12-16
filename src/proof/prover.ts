@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Usage } from '../core/model.ts';
-import type { Executor, ToolCall } from '../executor/executor.ts';
+import type { Activity, Executor } from '../executor/executor.ts';
 import { changes, runChecks, type Checked, type Exec } from './checks.ts';
-import { blocking, describeFinding, review, type Reviewed } from './review.ts';
+import { blocking, describeFinding, review, type Reviewed, type Verdict } from './review.ts';
 import { scan } from './secrets.ts';
 
 export interface ProofSettings {
@@ -32,7 +32,7 @@ export interface ProofJob {
   known: string[];
   signal: AbortSignal;
   spent?(usage: Usage): void;
-  called?(call: ToolCall): void;
+  did?(activity: Activity): void;
 }
 
 /** What stoXastic itself established about work a worker called ready. */
@@ -44,6 +44,12 @@ export interface Proof {
   findings: string[];
   /** For the trace: what failed, in a few words each. */
   failed: string[];
+  /** For the trace: how each check went. */
+  checks: Checked[];
+  /** For the trace: the reviewer's verdict, in full. Absent when there was no review, or none could be had. */
+  verdict?: Verdict;
+  /** Why there is no verdict, when one was wanted. */
+  unreviewed?: string;
   /** Names the change that was judged. */
   digest: string;
   /** What the review used. */
@@ -100,12 +106,24 @@ export async function prove(settings: ProofSettings, executor: Executor, job: Pr
     }
   }
 
-  return { pass: findings.length === 0, checked, findings, failed, digest, usage: reviewed?.usage, route: reviewed?.route, model: reviewed?.model };
+  return {
+    pass: findings.length === 0,
+    checked,
+    findings,
+    failed,
+    checks: results,
+    verdict: reviewed?.verdict,
+    unreviewed: reviewed && !reviewed.verdict ? reviewed.error : undefined,
+    digest,
+    usage: reviewed?.usage,
+    route: reviewed?.route,
+    model: reviewed?.model,
+  };
 }
 
 /** One review, tried once more when the session ends without a verdict. The tokens of both tries count. */
 async function reviewOf(executor: Executor, job: ProofJob, diff: string, checks: Checked[]): Promise<Reviewed> {
-  const ask = () => review(executor, { dir: job.dir, signal: job.signal, spent: job.spent, called: job.called, request: job.request, said: job.said, diff, checks });
+  const ask = () => review(executor, { dir: job.dir, signal: job.signal, spent: job.spent, did: job.did, request: job.request, said: job.said, diff, checks });
   const first = await ask();
   if (first.verdict || job.signal.aborted || !executor.consult) return first;
   const second = await ask();
