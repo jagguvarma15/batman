@@ -145,7 +145,7 @@ A worker's request comes from an issue, and the code it runs comes from a reposi
 | | A worker can | A worker cannot |
 | --- | --- | --- |
 | Write | Its own directory, its commits in the checkout, a package cache the workers share, a temporary directory | Anything else. Nothing in your home directory, and not the checkout's git config or hooks, which git would run as you |
-| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, the `.env` next to the config, stoXastic's state, and other tickets' directories |
+| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, browser profiles, the `.env` next to the config, stoXastic's state, and other tickets' directories |
 | Reach | GitHub, the npm and PyPI registries, and services on this machine | Every other host |
 | See in its environment | The variables of the shell that started stoXastic | Provider keys, everything `.env` sets, and what the worker itself uses to reach its model |
 
