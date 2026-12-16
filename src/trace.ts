@@ -5,6 +5,7 @@ import type { Ticket, Usage } from './core/model.ts';
 import type { Activity } from './executor/executor.ts';
 import type { Checked } from './proof/checks.ts';
 import type { Verdict } from './proof/review.ts';
+import { span } from './span.ts';
 import { modelStats } from './stats.ts';
 
 /** One thing that happened while a ticket was worked. */
@@ -51,15 +52,6 @@ export class Trace {
     if (!existsSync(this.dir)) return [];
     return readdirSync(this.dir).filter((name) => name.endsWith('.jsonl')).map((name) => name.slice(0, -'.jsonl'.length));
   }
-}
-
-/** A length of time a person can read at a glance: 80ms, 8.2s, 4m 12s, 1h 4m. */
-export function span(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${Number((ms / 1000).toFixed(1))}s`;
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return `${minutes}m ${Math.round((ms % 60_000) / 1000)}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 const clock = (at: string) => new Date(at).toTimeString().slice(0, 8);
