@@ -281,9 +281,12 @@ export class Runtime {
     // What stoXastic itself established about a claim of ready. `judged` says the question was settled, either way.
     let proof: Proof | undefined;
     let judged = false;
+    let keep: (() => Promise<void>) | undefined;
     try {
       await this.learned(signal);
       const { dir, base } = await this.prepare(ticket);
+      const upstream = base && `origin/${base}`;
+      keep = () => this.keepChange(ticket, dir, upstream);
       if (minutes !== null) {
         const why = `a turn ran for ${minutes} minute${minutes === 1 ? '' : 's'}, the limit for one turn`;
         timer = setTimeout(() => stop({ why, pause: true }), minutes * 60_000);
@@ -299,8 +302,6 @@ export class Runtime {
       const did = (activity: Activity) => this.follow(ticket, turn, activity);
       const facts = this.facts(ticket, base, await ownRepository(dir));
       result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, did });
-      const upstream = base && `origin/${base}`;
-      await this.keepChange(ticket, dir, upstream);
       const claim = claimOf(result.reports);
       if (claim && !signal.aborted) {
         const worked = result.usage;
@@ -312,6 +313,8 @@ export class Runtime {
     } finally {
       clearTimeout(timer);
     }
+    // Off the turn's clock: work that finished in time is not stopped for this.
+    await keep?.();
 
     this.active.delete(ticket.id);
     // Tokens are counted whatever became of the turn, so no restart or stop gets around a limit.
