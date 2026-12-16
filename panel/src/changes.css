@@ -1,0 +1,15 @@
+/* The change viewer, in the panel's own colors. */
+.diff {
+  --diff-font-family: var(--font-mono);
+  --diff-text-color: var(--color-ink);
+  --diff-gutter-insert-background-color: color-mix(in oklab, var(--color-good) 18%, var(--color-surface));
+  --diff-gutter-delete-background-color: color-mix(in oklab, var(--color-bad) 18%, var(--color-surface));
+  --diff-code-insert-background-color: color-mix(in oklab, var(--color-good) 9%, var(--color-surface));
+  --diff-code-delete-background-color: color-mix(in oklab, var(--color-bad) 9%, var(--color-surface));
+  font-size: var(--text-label);
+  min-width: 34rem;
+}
+.diff-gutter {
+  color: var(--color-soft);
+  cursor: default;
+}
