@@ -215,13 +215,22 @@ N2  waiting for T4 to be merged
 bin/stoxastic.js panel
 ```
 
-prints the address of a page on this machine. It shows what needs you, what is in progress, and for each ticket what was said and what every turn did, a second after it is recorded. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
+prints the address of a page on this machine, which follows the work as it happens. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
+
+- **Home** says what needs you and where to answer, what each running ticket is doing at this moment, and what finished today.
+- **Story** tells a ticket in steps. Each is headed by what the worker said it was doing, with what its tool calls add up to; open one to see the calls. What stoXastic checked, and what the reviewer found, are steps of their own.
+- **Changes** is what the work changed so far, with the reviewer's findings under the lines they name. It is kept each time a turn ends.
+- **Time** lays out each turn, so a slow test run or a long pause stands out.
+- **Messages** is everything said to the worker and by it.
+- **Insights** draws what `stats` prints.
+
+Press ⌘K or Ctrl-K to find a ticket, and `j` and `k` to walk through the list. `Copy summary` puts a ticket's whole story on the clipboard as Markdown. The page can notify you when a ticket starts to need you; that is off until you turn it on.
 
 The page shows and does not decide. The one thing it can do is stop a ticket, as `stoxastic stop` does. Requests and replies still go where the conversation is, and each ticket says where that is.
 
-- **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them.
-- **It listens on this machine only.** `--port <number>` gives it a fixed port.
-- **It shows what stoXastic records.** A tool call appears when it has finished, and tokens are counted when a turn ends. What the model wrote to itself is not recorded.
+- **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them. The page takes the key out of the address bar once it has loaded.
+- **It listens on this machine only, and loads nothing from anywhere else.** `--port <number>` gives it a fixed port.
+- **It shows what stoXastic records**, and no model writes any of it. What the model thinks to itself is not recorded.
 
 ## Choosing where the model runs
 
@@ -332,7 +341,7 @@ Changing a prompt, a model or a limit should be a measured decision. Two things 
 
 ### The trace
 
-Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, each tool call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (what failed, and the reviewer's own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome).
+Every turn is recorded as it happens in `.stoxastic/traces/<ticket>.jsonl`: when it started and with what, what the worker said between its tool calls, each call (what was called, with what, whether it worked, how long it took), each proof of a claim of ready (how every check went, the reviewer's verdict and its own tool calls), any limit that stopped it, and how it ended (provider, model, tokens, time, outcome). What a ticket has changed is kept beside it, in `.stoxastic/changes/<ticket>.patch`. stoXastic's own keys are masked in both.
 
 ```bash
 bin/stoxastic.js show T1
@@ -429,4 +438,4 @@ Proactive work from written rules (with an observe-only mode first), and a chat 
 npm run check
 ```
 
-runs the typecheck and the tests. `npm run smoke` packs stoXastic, installs the package in a temporary directory and checks that it works there, which catches a file left out of the package. `npm publish` runs both first. GitHub Actions runs them on every pull request, the first on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `STOXASTIC_TEST_SANDBOX=1` is set.
+runs the typecheck and the tests. The panel is a small React app in [`panel/`](panel), which `npm install` builds and `npm run build:panel` builds again; its libraries are built into it, so the installed package does not depend on them. `npm run test:browser` tries it in Chrome, which has to be installed. `npm run smoke` packs stoXastic, installs the package in a temporary directory and checks that it works there, which catches a file left out of the package. `npm publish` runs all three first. GitHub Actions runs them on every pull request, the first on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `STOXASTIC_TEST_SANDBOX=1` is set.
