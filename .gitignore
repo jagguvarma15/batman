@@ -1,5 +1,7 @@
 node_modules/
+dist/
 .stoxastic/
 stoxastic.config.json
 .env
 *.log
+*.tgz

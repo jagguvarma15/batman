@@ -55,6 +55,13 @@ export type Definition = z.infer<typeof definition>;
 /** The definitions that ship with stoXastic. */
 export const BUILT_IN = join(import.meta.dirname, '../providers');
 
+/** A script that ships with stoXastic, by its full path: an installed stoXastic is not run from its own folder. */
+function shipped(script: string): string {
+  const path = join(import.meta.dirname, '..', script);
+  if (!existsSync(path)) return script;
+  return /^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`;
+}
+
 /** Read every definition in the given directories. A later directory replaces an earlier one's provider of the same name. */
 export function loadProviders(dirs: string[] = [BUILT_IN]): Record<string, Definition> {
   const providers: Record<string, Definition> = {};
@@ -132,7 +139,7 @@ export function resolveRoute(name: string, provider: Definition, settings: Setti
     env: provider.env,
     keep: [...provider.requires, ...provider.optional],
     missing,
-    serve: provider.serve,
+    serve: provider.serve && shipped(provider.serve),
     docs: provider.docs,
   };
 }

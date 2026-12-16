@@ -60,6 +60,7 @@ const USAGE = `stoXastic: a proactive coding agent
       --compare <a.json> <b.json>   show what changed between two earlier runs
 
   --config <path>                   use another config file
+  --version                         print stoXastic's version
 
 Keys are read from the environment and from a .env file next to the config.
 STOXASTIC_PROVIDER and STOXASTIC_MODEL override the config for one run.
@@ -145,9 +146,14 @@ export async function main(argv: string[]): Promise<void> {
       tasks: { type: 'string' },
       compare: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
     },
   });
   const [command, ...rest] = positionals;
+  if (values.version) {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string };
+    return void console.log(version);
+  }
   if (!command || values.help) return void console.log(USAGE);
 
   if (command === 'init') {
