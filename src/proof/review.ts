@@ -45,7 +45,7 @@ export interface Reviewed extends Omit<Consulted, 'answer'> {
 }
 
 /** Have a fresh session review the change. It never throws: a review that cannot be had is reported, not hidden. */
-export async function review(executor: Executor, job: Pick<Consult, 'dir' | 'signal' | 'spent' | 'called'> & { request: string; said: string; diff: string; checks: Checked[] }): Promise<Reviewed> {
+export async function review(executor: Executor, job: Pick<Consult, 'dir' | 'signal' | 'spent' | 'did'> & { request: string; said: string; diff: string; checks: Checked[] }): Promise<Reviewed> {
   if (!executor.consult) return { error: 'this executor cannot run a reviewing session' };
   const { request, said, diff, checks, ...where } = job;
   const consulted = await executor
