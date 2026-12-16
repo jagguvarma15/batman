@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Ticket } from '../src/core/model.ts';
 import { brief, Calls } from '../src/executor/calls.ts';
-import { renderStats, renderTrace, span, Trace, type Traced, type TraceEvent } from '../src/trace.ts';
+import { span } from '../src/span.ts';
+import { renderStats, renderTrace, Trace, type Traced, type TraceEvent } from '../src/trace.ts';
 
 /** A session message, as far as the tool-call reader reads one. */
 const fed = (calls: Calls, type: string, content: unknown, from: { id?: string; by?: string } = {}) =>

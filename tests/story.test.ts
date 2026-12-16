@@ -12,7 +12,7 @@ const ticket = (extra: Partial<Ticket> = {}) =>
   ({ id: 'T1', title: 'Fix the limit', source: 'local', threads: ['local/a'], prs: [], state: 'open', inputs: [], reports: [], running: false, mandate: { actor: 'alice' }, ...extra }) as unknown as Ticket;
 const call = (id: string, name: string, input: string, by?: string): TraceEvent => ({ kind: 'call', id, name, input, ...(by && { by }) });
 const back = (id: string, name: string, input: string, ok = true, spent?: number): TraceEvent => ({ kind: 'tool', id, name, input, ok, ms: 500, ...(spent && { spent }) });
-const done = (name: string, input: string, ok?: boolean): Call => ({ id: name + input, name, input, at: second(0), ...(ok !== undefined && { ok, ms: 1 }) });
+const done = (name: string, input: string, ok?: boolean): Call => ({ id: name + input, name, input, work: workOf({ name, input }), at: second(0), ...(ok !== undefined && { ok, ms: 1 }) });
 
 test('what the worker said heads the step its calls belong to', () => {
   const [turn] = tell(ticket(), stamped([
@@ -60,7 +60,7 @@ test('a live turn says what it is doing now, and one cut off does not', () => {
     call('b', 'Bash', 'npm test'),
   ]);
   const working = ticket({ running: true });
-  assert.deepEqual(now(tell(working, events)), { since: second(0), doing: 'Running the tests.', checking: false, call: { id: 'b', name: 'Bash', input: 'npm test', at: second(4) }, spent: 4200 });
+  assert.deepEqual(now(tell(working, events)), { since: second(0), doing: 'Running the tests.', checking: false, call: { id: 'b', name: 'Bash', input: 'npm test', work: 'test', at: second(4) }, spent: 4200 });
   assert.equal(now(tell(working, events, false)), undefined, 'no stoXastic runs, so nothing is happening');
   const checking = [...events, ...stamped([{ kind: 'proving', round: 1 }])];
   assert.equal(now(tell(working, checking))!.checking, true);
