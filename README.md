@@ -368,7 +368,8 @@ The rules that matter:
 
 - **One Trigger, one Ticket.** Intake is idempotent, and each Source keeps its read position, so a restart replays nothing.
 - **A ticket follows its pull requests.** Their CI results, merge and close reach it without granting anything new: they wake open work only, and never resume ended work.
-- **Follow-ups need no mention.** An allowed person's later message on a thread with open work goes to that work. On finished work, it resumes the same session under the same Mandate, as long as the person who asked is still allowed.
+- **Follow-ups on open work need no mention.** An allowed person's later message on a thread with open work goes to that work.
+- **Finished work resumes only when asked.** A message that addresses the agent resumes the same session under the same Mandate, as long as the person who asked is still allowed. A "thanks" on a merged pull request starts nothing. `stoxastic ask --thread` always addresses the agent.
 - **Stop is final.** An allowed person saying "stop" to the agent ends the work on that thread. Stopped work receives nothing more; new work there needs a new request.
 - **Ready is a claim until stoXastic has proven it.** The worker's word reaches nobody. See [Proof before ready](#proof-before-ready).
 - **Limits pause, they do not fail.** A ticket stopped by a limit keeps its session and its place, and waits for a person. See [Limits](#limits).
