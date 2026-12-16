@@ -4,7 +4,8 @@
 
 import { compact } from './core/limits.ts';
 import { stage, tokens, type Report, type Ticket, type Usage } from './core/model.ts';
-import { span, turns, type Traced } from './trace.ts';
+import { span } from './span.ts';
+import { turns, type Traced } from './trace.ts';
 
 /** One tool call. Without `ms` it is running, or was cut off. */
 export interface Call {
@@ -13,6 +14,8 @@ export interface Call {
   by?: string;
   name: string;
   input: string;
+  /** What it was for. */
+  work: Work;
   /** When it began. */
   at: string;
   ms?: number;
@@ -59,7 +62,7 @@ export interface Turn {
   usage?: Usage;
 }
 
-type Work = 'read' | 'search' | 'edit' | 'test' | 'command' | 'web' | 'helper' | 'plan' | 'report' | 'other';
+export type Work = 'read' | 'search' | 'edit' | 'test' | 'command' | 'web' | 'helper' | 'plan' | 'report' | 'other';
 
 const TOOLS: Record<string, Work> = {
   Read: 'read',
@@ -97,7 +100,7 @@ export function summarize(calls: Call[]): string {
   const own = calls.filter((call) => !call.by);
   const parts: string[] = [];
   const tell = (work: Work, say: (n: number, calls: Call[]) => string) => {
-    const of = own.filter((call) => workOf(call) === work);
+    const of = own.filter((call) => call.work === work);
     if (!of.length) return;
     const failed = of.filter((call) => call.ok === false).length;
     parts.push(say(of.length, of) + (failed ? (of.length === 1 ? ' (failed)' : ` (${failed} failed)`) : ''));
@@ -119,7 +122,7 @@ export function summarize(calls: Call[]): string {
 
 /** Calls that belong together when the worker said nothing about them: looking, changing, trying. */
 const PHASE: Partial<Record<Work, string>> = { read: 'look', search: 'look', web: 'look', plan: 'look', test: 'try', command: 'try' };
-const phaseOf = (call: Call) => PHASE[workOf(call)] ?? workOf(call);
+const phaseOf = (call: Call) => PHASE[call.work] ?? call.work;
 
 const LONGEST_TITLE = 140;
 
@@ -164,7 +167,7 @@ function tellTurn(events: Traced[], number: number, live: boolean, reports: Repo
     if (call.name.startsWith('review:')) return void proofStep(index, call.at).calls.push(call);
     const last = steps.at(-1);
     const lead = last?.calls.find((other) => !other.by);
-    const joins = last?.kind === 'work' && (spoken || call.by || workOf(call) === 'report' || (lead && phaseOf(lead) === phaseOf(call)));
+    const joins = last?.kind === 'work' && (spoken || call.by || call.work === 'report' || (lead && phaseOf(lead) === phaseOf(call)));
     (joins ? last : open(index, 'work', call.at)).calls.push(call);
   };
 
@@ -180,7 +183,7 @@ function tellTurn(events: Traced[], number: number, live: boolean, reports: Repo
         break;
       }
       case 'call':
-        place(index, { id: event.id, ...(event.by && { by: event.by }), name: event.name, input: event.input, at: event.at });
+        place(index, { id: event.id, ...(event.by && { by: event.by }), name: event.name, input: event.input, work: workOf(event), at: event.at });
         break;
       case 'tool': {
         const { kind: _, at, ms, ok, spent, name, input } = event;
@@ -188,7 +191,7 @@ function tellTurn(events: Traced[], number: number, live: boolean, reports: Repo
         const done = { ms, ok, ...(spent !== undefined && { spent }) };
         if (known) Object.assign(known, done);
         // Older traces hold a call only when it came back.
-        else place(index, { id: event.id ?? `${number}.${index}`, ...(event.by && { by: event.by }), name, input, at: new Date(Date.parse(at) - ms).toISOString(), ...done });
+        else place(index, { id: event.id ?? `${number}.${index}`, ...(event.by && { by: event.by }), name, input, work: workOf(event), at: new Date(Date.parse(at) - ms).toISOString(), ...done });
         break;
       }
       case 'proving':
