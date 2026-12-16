@@ -252,7 +252,7 @@ export class ClaudeExecutor implements Executor {
       });
       for await (const message of stream) {
         if (meter.read(message)) job.spent?.(meter.total());
-        for (const call of calls.read(message)) job.called?.(call);
+        for (const activity of calls.read(message)) job.did?.(activity);
         if (message.type !== 'result') continue;
         const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = message.usage;
         usage = { input: input_tokens + cache_read_input_tokens + cache_creation_input_tokens, output: output_tokens };
@@ -360,7 +360,7 @@ export class ClaudeExecutor implements Executor {
       for await (const message of stream) {
         if ('session_id' in message && message.session_id) sessionId = message.session_id;
         if (meter.read(message)) turn.spent?.(meter.total());
-        for (const call of calls.read(message)) turn.called?.(call);
+        for (const activity of calls.read(message)) turn.did?.(activity);
         if (message.type !== 'result') continue;
         const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens } = message.usage;
         usage = { input: input_tokens + cache_read_input_tokens + cache_creation_input_tokens, output: output_tokens };
