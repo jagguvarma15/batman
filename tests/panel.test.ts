@@ -112,6 +112,10 @@ test('the panel shows all work, and what each turn of a ticket did', async () =>
     const unlock = lock(stateDir);
     const live = await (await ask('/api/overview')).json();
     assert.equal(live.working[0].now.doing, 'Found it.', 'what it is doing shows in the list');
+    trace.write('T6', { kind: 'tool', name: 'Read', input: 'a.ts', ok: true, ms: 1, spent: 700 });
+    const counted = await (await ask('/api/overview')).json();
+    assert.deepEqual([counted.working[0].tokens, counted.today.used], [700, 700], 'tokens count while the turn runs');
+    assert.equal((await (await ask('/api/tickets/T6')).json()).budget.used, 700);
     unlock();
 
     assert.deepEqual(await (await ask('/api/tickets/T6/change')).json(), { diff: '', findings: [] });
