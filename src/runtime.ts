@@ -177,9 +177,10 @@ export class Runtime {
     return this.known.filter((key) => key.length >= 8).reduce((rest, key) => rest.replaceAll(key, '[key]'), text);
   }
 
-  /** Add what a session said or did to the trace. */
-  private follow(ticket: Ticket, turn: Active, activity: Activity): void {
-    this.record(ticket, { ...activity, ...(activity.kind === 'tool' && turn.spent > 0 && { spent: turn.spent }) });
+  /** Add what a session said or did to the trace, with files named from the ticket's own directory. */
+  private follow(ticket: Ticket, turn: Active, dir: string, activity: Activity): void {
+    const told = activity.kind === 'say' ? activity : { ...activity, input: activity.input.replaceAll(`${dir}/`, '') };
+    this.record(ticket, { ...told, ...(activity.kind === 'tool' && turn.spent > 0 && { spent: turn.spent }) });
   }
 
   /** Keep the ticket's change as it stands, for a person to read. Failing to never stops the work. */
@@ -299,7 +300,7 @@ export class Runtime {
         // The day's limit is nobody's fault: the work waits for tomorrow, not for a person.
         else if (full) stop({ why: full, pause: false });
       };
-      const did = (activity: Activity) => this.follow(ticket, turn, activity);
+      const did = (activity: Activity) => this.follow(ticket, turn, dir, activity);
       const facts = this.facts(ticket, base, await ownRepository(dir));
       result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, did });
       const claim = claimOf(result.reports);
@@ -399,7 +400,7 @@ export class Runtime {
         signal,
         spent,
         // The reviewer speaks through its verdict, which the proof keeps. Its calls show what it looked at.
-        did: (activity) => activity.kind !== 'say' && this.follow(ticket, turn, { ...activity, name: `review:${activity.name}` }),
+        did: (activity) => activity.kind !== 'say' && this.follow(ticket, turn, dir, { ...activity, name: `review:${activity.name}` }),
       });
     } catch (error) {
       this.log(`${ticket.id}: its work could not be checked: ${message(error)}`);
