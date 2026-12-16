@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { loadChange } from '../src/change.ts';
 import type { Config } from '../src/config.ts';
 import type { Limits } from '../src/core/limits.ts';
 import { tokens, type Report } from '../src/core/model.ts';
@@ -130,7 +131,7 @@ class Scripted implements Executor {
     this.reviews.push(job);
     const next = this.verdicts.shift();
     if (!next) throw new Error('unexpected review');
-    job.called?.({ name: 'Read', input: 'total.js', ok: true, ms: 2 });
+    job.did?.({ kind: 'tool', name: 'Read', input: 'total.js', ok: true, ms: 2 });
     return 'findings' in next ? { answer: next, usage: { input: 700, output: 50 }, route: 'scripted', model: 'reviewer' } : next;
   }
 }
@@ -264,6 +265,13 @@ test('work called ready is sent back until it passes, and a person hears only of
   assert.deepEqual(trace.filter((event) => event.kind === 'proof').map((event) => event.kind === 'proof' && [event.pass, event.round, event.failed]), [[false, 1, [`check: ${CHECK}`]], [true, 2, []]]);
   assert.deepEqual(trace.filter((event) => event.kind === 'end').map((event) => event.kind === 'end' && event.outcome), ['unproven', 'ready']);
   assert.ok(trace.some((event) => event.kind === 'tool' && event.name === 'review:Read'));
+  // The detail behind each proof is kept: how the checks went, and what the reviewer said.
+  const proofs = trace.filter((event) => event.kind === 'proof');
+  assert.deepEqual(proofs.map((event) => event.checks?.map((check) => check.ok)), [[false], [true]]);
+  assert.match(proofs[0]!.checks![0]!.output, /should be 2/);
+  assert.deepEqual([proofs[0]!.verdict, proofs[1]!.verdict?.summary], [undefined, 'Does what was asked.']);
+  assert.equal(trace.filter((event) => event.kind === 'proving').length, 2);
+  assert.match(loadChange(stateDir, 'T1')!, /\+export const total = \(a, b\) => a - b;/, 'the change is kept as the last turn left it');
   const shown = renderTrace(ticket, trace);
   assert.match(shown, /Proof failed \(round 1\): check: node -e/);
   assert.match(shown, /Proof passed {2}\(\d+ms, 700 in, 50 out\)/);
@@ -340,6 +348,28 @@ test('a directory that only sits inside another repository is not the ticket\'s:
   assert.equal(executor.reviews.length, 0);
   const said = readFileSync(join(config.stateDir, 'replies.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).text as string);
   assert.equal(said.at(-1), 'T1 is ready: Created hello.txt.');
+});
+
+test('the trace holds what a worker said and did, and none of the keys stoXastic holds', async () => {
+  const { stateDir, config, local } = setup();
+  const key = 'sk-very-secret-value';
+  const executor = new Scripted((turn) => {
+    turn.spent?.({ input: 900, output: 100 });
+    turn.did?.({ kind: 'say', text: `The key is ${key}.` });
+    turn.did?.({ kind: 'call', id: 'a', name: 'Bash', input: `echo ${key}` });
+    turn.did?.({ kind: 'tool', id: 'a', name: 'Bash', input: `echo ${key}`, ok: true, ms: 1 });
+    return { reports: [report('waiting')] };
+  });
+  local.ask('Look around.', 'alice');
+  // An empty or short value would blank out half the trace.
+  await new Runtime({ config, sources: [local], executor, known: [key, '', 'a'] }).once();
+  const trace = new Trace(stateDir).read('T1').slice(1, 4).map(({ at: _, ...event }) => event);
+  assert.deepEqual(trace, [
+    { kind: 'say', text: 'The key is [key].' },
+    { kind: 'call', id: 'a', name: 'Bash', input: 'echo [key]' },
+    { kind: 'tool', id: 'a', name: 'Bash', input: 'echo [key]', ok: true, ms: 1, spent: 1000 },
+  ]);
+  assert.equal(loadChange(stateDir, 'T1'), undefined, 'nothing changed, so there is no change to read');
 });
 
 test('a limit reached while the work is being checked pauses it, and nobody is told it is ready', async () => {

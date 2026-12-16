@@ -60,7 +60,7 @@ const solver = worker(async (turn) => {
   const solution = join(task.dir, 'solution.sh');
   if (!existsSync(solution)) return { reports: [task.expect[0] === 'question' ? report('waiting', { question: 'Which format?' }) : report(task.expect[0] === 'dropped' ? 'dropped' : 'blocked')] };
   await run('sh', [solution], { cwd: turn.dir });
-  turn.called?.({ name: 'Bash', input: 'sh solution.sh', ok: true, ms: 5 });
+  turn.did?.({ kind: 'tool', name: 'Bash', input: 'sh solution.sh', ok: true, ms: 5 });
   return { reports: [report('ready')] };
 });
 
