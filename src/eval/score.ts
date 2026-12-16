@@ -1,5 +1,6 @@
 import { compact } from '../core/limits.ts';
-import { align, span } from '../trace.ts';
+import { span } from '../span.ts';
+import { align } from '../trace.ts';
 
 /** How one run of one task went. */
 export interface Score {
