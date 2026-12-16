@@ -36,10 +36,13 @@ const row = (ticket: Ticket) => ({
 /** All work at a glance. `eventsOf` gives what a ticket's trace recorded. */
 export function overviewView(state: State, limits: Limits, at: Date, running: boolean, eventsOf: (id: string) => Traced[]) {
   const { needs, working, idle, ended, unsent, today } = overview(state, limits, at);
+  const live = working.map((ticket) => ({ ...row(ticket), now: ticket.running ? now(tell(ticket, eventsOf(ticket.id), running)) : undefined }));
+  // The state counts a turn's tokens when it ends. Until then they come from the turn itself.
+  const using = live.reduce((sum, ticket) => sum + (ticket.now?.spent ?? 0), 0);
   return {
     running,
     needs: needs.map(({ ticket, label, text }) => ({ ...row(ticket), label, text })),
-    working: working.map((ticket) => ({ ...row(ticket), now: ticket.running ? now(tell(ticket, eventsOf(ticket.id), running)) : undefined })),
+    working: live.map((ticket) => ({ ...ticket, tokens: ticket.tokens + (ticket.now?.spent ?? 0) })),
     idle: idle.map(row),
     ended: ended
       .toSorted((a, b) => (b.end?.at ?? '').localeCompare(a.end?.at ?? ''))
@@ -47,13 +50,14 @@ export function overviewView(state: State, limits: Limits, at: Date, running: bo
       .map(row),
     endedCount: ended.length,
     unsent,
-    today,
+    today: { ...today, used: today.used + using },
   };
 }
 
 /** One ticket: where it stands, what was said, and the story of its work. */
 export function ticketView(ticket: Ticket, limits: Limits, running: boolean, events: Traced[], changed: boolean) {
   const story = tell(ticket, events, running);
+  const doing = now(story);
   return {
     running,
     ...row(ticket),
@@ -63,9 +67,9 @@ export function ticketView(ticket: Ticket, limits: Limits, running: boolean, eve
     createdAt: ticket.createdAt,
     prs: ticket.prs,
     route: route(ticket, story),
-    now: now(story),
+    now: doing,
     // Against the limit, tokens count from when a person last restarted the work.
-    budget: { used: usedBy(ticket), limit: limits.ticketTokens },
+    budget: { used: usedBy(ticket) + (doing?.spent ?? 0), limit: limits.ticketTokens },
     messages: ticket.inputs.map(({ kind, from, text, at, delivered }) => ({ kind, from, text, at, delivered })),
     reports: ticket.reports,
     story,
