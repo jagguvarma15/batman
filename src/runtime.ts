@@ -162,27 +162,31 @@ export class Runtime {
     return used >= limit ? `all work today has used ${compact(used)} tokens, and the limit for one day is ${compact(limit)}` : undefined;
   }
 
-  /** Add to the ticket's trace. A trace that cannot be written never stops the work. */
+  /** Add to the ticket's trace, with none of stoXastic's own keys in it. A trace that cannot be written never stops the work. */
   private record(ticket: Ticket, event: TraceEvent): void {
     try {
-      this.trace.write(ticket.id, event, this.now());
+      const masked = JSON.parse(JSON.stringify(event), (_, value) => (typeof value === 'string' ? this.clean(value) : value)) as TraceEvent;
+      this.trace.write(ticket.id, masked, this.now());
     } catch (error) {
       this.log(`${ticket.id}: could not write its trace: ${message(error)}`);
     }
   }
 
-  /** Add what a session said or did to the trace, with none of stoXastic's own keys in it. */
+  /** Text without stoXastic's own keys. A short value would blank out ordinary words, so it is left. */
+  private clean(text: string): string {
+    return this.known.filter((key) => key.length >= 8).reduce((rest, key) => rest.replaceAll(key, '[key]'), text);
+  }
+
+  /** Add what a session said or did to the trace. */
   private follow(ticket: Ticket, turn: Active, activity: Activity): void {
-    const clean = (text: string) => this.known.filter((key) => key.length >= 8).reduce((rest, key) => rest.replaceAll(key, '[key]'), text);
-    if (activity.kind === 'say') this.record(ticket, { ...activity, text: clean(activity.text) });
-    else if (activity.kind === 'call') this.record(ticket, { ...activity, input: clean(activity.input) });
-    else this.record(ticket, { ...activity, input: clean(activity.input), ...(turn.spent > 0 && { spent: turn.spent }) });
+    this.record(ticket, { ...activity, ...(activity.kind === 'tool' && turn.spent > 0 && { spent: turn.spent }) });
   }
 
   /** Keep the ticket's change as it stands, for a person to read. Failing to never stops the work. */
   private async keepChange(ticket: Ticket, dir: string, upstream?: string): Promise<void> {
     try {
-      saveChange(this.config.stateDir, ticket.id, await changes(execIn(dir, sandboxFor(dir, this.config), this.confine), ticket.base, upstream));
+      const diff = await changes(execIn(dir, sandboxFor(dir, this.config), this.confine), ticket.base, upstream);
+      saveChange(this.config.stateDir, ticket.id, diff && this.clean(diff));
     } catch (error) {
       this.log(`${ticket.id}: could not keep its change: ${message(error)}`);
     }
