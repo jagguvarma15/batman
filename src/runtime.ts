@@ -1,17 +1,18 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { saveChange } from './change.ts';
 import type { Config } from './config.ts';
 import { applyReport, disprove, hold, interrupt, intake, linkPullRequests, pending, proven, recover, stopTicket } from './core/engine.ts';
 import { makePolicy, type Policy } from './core/gate.ts';
 import { charge, compact, dayOf, usedBy, usedOn } from './core/limits.ts';
 import { openPullRequests, tokens, type Report, type State, type Ticket, type Usage } from './core/model.ts';
 import { ProcessError, run } from './process.ts';
-import type { Executor, ToolCall, TurnResult } from './executor/executor.ts';
+import type { Activity, Executor, TurnResult } from './executor/executor.ts';
 import { learn } from './knowledge/learn.ts';
 import { live, noteFacts, Notes } from './knowledge/notes.ts';
 import { loadProfile, profileFacts, type Profile } from './knowledge/profile.ts';
-import { execIn, runChecks } from './proof/checks.ts';
+import { changes, execIn, runChecks } from './proof/checks.ts';
 import { prove, type Proof } from './proof/prover.ts';
 import { confined, sandboxFor, type Confine } from './sandbox.ts';
 import { MARKER } from './sources/github.ts';
@@ -170,6 +171,23 @@ export class Runtime {
     }
   }
 
+  /** Add what a session said or did to the trace, with none of stoXastic's own keys in it. */
+  private follow(ticket: Ticket, turn: Active, activity: Activity): void {
+    const clean = (text: string) => this.known.filter((key) => key.length >= 8).reduce((rest, key) => rest.replaceAll(key, '[key]'), text);
+    if (activity.kind === 'say') this.record(ticket, { ...activity, text: clean(activity.text) });
+    else if (activity.kind === 'call') this.record(ticket, { ...activity, input: clean(activity.input) });
+    else this.record(ticket, { ...activity, input: clean(activity.input), ...(turn.spent > 0 && { spent: turn.spent }) });
+  }
+
+  /** Keep the ticket's change as it stands, for a person to read. Failing to never stops the work. */
+  private async keepChange(ticket: Ticket, dir: string, upstream?: string): Promise<void> {
+    try {
+      saveChange(this.config.stateDir, ticket.id, await changes(execIn(dir, sandboxFor(dir, this.config), this.confine), ticket.base, upstream));
+    } catch (error) {
+      this.log(`${ticket.id}: could not keep its change: ${message(error)}`);
+    }
+  }
+
   private pause(ticket: Ticket, reason: string): void {
     if (!hold(this.state, ticket.id, reason)) return;
     this.save();
@@ -274,13 +292,15 @@ export class Runtime {
         // The day's limit is nobody's fault: the work waits for tomorrow, not for a person.
         else if (full) stop({ why: full, pause: false });
       };
-      const called = (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call });
+      const did = (activity: Activity) => this.follow(ticket, turn, activity);
       const facts = this.facts(ticket, base, await ownRepository(dir));
-      result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, called });
+      result = await this.executor.run({ ticket, inputs, dir, signal, facts, spent, did });
+      const upstream = base && `origin/${base}`;
+      await this.keepChange(ticket, dir, upstream);
       const claim = claimOf(result.reports);
       if (claim && !signal.aborted) {
         const worked = result.usage;
-        proof = await this.prove(ticket, dir, base && `origin/${base}`, claim, signal, (usage) => spent(plus(worked, usage)!));
+        proof = await this.prove(ticket, turn, dir, upstream, claim, (usage) => spent(plus(worked, usage)!));
         judged = !signal.aborted;
       }
     } catch (error) {
@@ -350,10 +370,12 @@ export class Runtime {
    * wrong in the checking itself is said in the result, never thrown: a fault
    * in stoXastic must not turn finished work into failed work.
    */
-  private async prove(ticket: Ticket, dir: string, upstream: string | undefined, claim: Report, signal: AbortSignal, spent: (usage: Usage) => void): Promise<Proof | undefined> {
+  private async prove(ticket: Ticket, turn: Active, dir: string, upstream: string | undefined, claim: Report, spent: (usage: Usage) => void): Promise<Proof | undefined> {
     const started = Date.now();
+    const { signal } = turn.abort;
     const round = (ticket.proofRounds ?? 0) + 1;
     let proof: Proof | undefined;
+    this.record(ticket, { kind: 'proving', round });
     try {
       const asked = ticket.inputs.filter((input) => input.kind === 'request' || input.kind === 'followup' || input.kind === 'resume');
       // Without checks in the config, the ones learned from the repository are run.
@@ -369,14 +391,16 @@ export class Runtime {
         known: this.known,
         signal,
         spent,
-        called: (call: ToolCall) => this.record(ticket, { kind: 'tool', ...call, name: `review:${call.name}` }),
+        // The reviewer speaks through its verdict, which the proof keeps. Its calls show what it looked at.
+        did: (activity) => activity.kind !== 'say' && this.follow(ticket, turn, { ...activity, name: `review:${activity.name}` }),
       });
     } catch (error) {
       this.log(`${ticket.id}: its work could not be checked: ${message(error)}`);
-      proof = { pass: true, checked: [`stoXastic could not check this work: ${message(error)}.`], findings: [], failed: [], digest: '' };
+      proof = { pass: true, checked: [`stoXastic could not check this work: ${message(error)}.`], findings: [], failed: [], checks: [], digest: '' };
     }
     if (proof && !signal.aborted) {
-      this.record(ticket, { kind: 'proof', pass: proof.pass, round, failed: proof.failed, ms: Date.now() - started, usage: proof.usage });
+      const { pass, failed, checks, verdict, unreviewed, usage } = proof;
+      this.record(ticket, { kind: 'proof', pass, round, failed, ms: Date.now() - started, usage, checks, verdict, unreviewed });
       this.log(`${ticket.id}: proof ${proof.pass ? 'passed' : `failed (${proof.failed.join('; ')})`}`);
     }
     return proof;
