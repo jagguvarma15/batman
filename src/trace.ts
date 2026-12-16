@@ -2,14 +2,20 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { join } from 'node:path';
 import { compact } from './core/limits.ts';
 import { tokens, type Ticket, type Usage } from './core/model.ts';
+import type { Activity } from './executor/executor.ts';
+import type { Checked } from './proof/checks.ts';
+import type { Verdict } from './proof/review.ts';
 
 /** One thing that happened while a ticket was worked. */
 export type TraceEvent =
   /** A turn began, with these kinds of input. */
   | { kind: 'start'; inputs: string[] }
-  | { kind: 'tool'; name: string; input: string; ok: boolean; ms: number }
-  /** stoXastic checked work its worker called ready. `failed` names what did not pass. */
-  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage }
+  /** What the session said or did. A finished call says how many tokens the turn had used by then. */
+  | (Activity & { spent?: number })
+  /** stoXastic began to check work its worker called ready. */
+  | { kind: 'proving'; round: number }
+  /** How that went. `failed` names what did not pass; the rest is the detail behind it. */
+  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage; checks?: Checked[]; verdict?: Verdict; unreviewed?: string }
   /** A limit stopped the turn. */
   | { kind: 'stop'; why: string }
   /** A turn ended. `outcome` is what it reported, or how it was cut short. */
@@ -80,6 +86,7 @@ export function renderTrace(ticket: Ticket, events: Traced[]): string {
     out.push('', `Turn ${index + 1}  ${clock(turn[0]?.at ?? '')}  ${head}`);
     const width = Math.max(4, ...turn.map((event) => (event.kind === 'tool' ? event.name.length : 0)));
     for (const event of turn) {
+      if (event.kind === 'say') out.push(`    "${event.text.replace(/\s+/g, ' ')}"`);
       if (event.kind === 'tool') out.push(`  ${event.ok ? ' ' : '✗'} ${event.name.padEnd(width)}  ${event.input}  (${span(event.ms)})`);
       if (event.kind === 'proof') out.push(`  Proof ${event.pass ? 'passed' : `failed (round ${event.round}): ${event.failed.join('; ')}`}  (${span(event.ms)}${event.usage ? `, ${used(event.usage)}` : ''})`);
       if (event.kind === 'stop') out.push(`  Stopped: ${event.why}`);
