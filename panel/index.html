@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stoXastic</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --ground: light-dark(#f3f5f4, #141817);
+  --sheet: light-dark(#ffffff, #1c2220);
+  --line: light-dark(#d8dfdc, #313a37);
+  --ink: light-dark(#17211e, #e6ecea);
+  --soft: light-dark(#56645f, #9aa8a3);
+  --accent: light-dark(#0b6b57, #62cfb2);
+  --picked: light-dark(#e1eeea, #24332e);
+  --ask: light-dark(#8a5300, #eeb45c);
+  --bad: light-dark(#b3261e, #ff9a8f);
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.5 var(--sans); display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: var(--accent); }
+button { font: inherit; color: inherit; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--soft); }
+button.final { color: var(--bad); border-color: currentColor; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header { display: flex; align-items: baseline; gap: 4px 20px; flex-wrap: wrap; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--sheet); }
+header h1 { font-size: 18px; font-weight: 650; }
+header h1 b { color: var(--accent); font-weight: inherit; }
+#today { color: var(--soft); margin-left: auto; font-variant-numeric: tabular-nums; }
+#notice { padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--sheet); color: var(--ask); }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
+#list { overflow-y: auto; border-right: 1px solid var(--line); padding: 16px 12px 32px; }
+#list h2 { font-size: 14px; font-weight: 600; color: var(--soft); padding: 0 8px 4px; }
+#list ul + h2 { margin-top: 20px; }
+#list a { display: grid; grid-template-columns: 38px minmax(0, 1fr); padding: 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+#list a:hover { background: var(--sheet); }
+#list a[aria-current] { background: var(--picked); }
+#list .id { color: var(--soft); font-variant-numeric: tabular-nums; }
+#list .title { overflow-wrap: anywhere; }
+#list .why { grid-column: 2; color: var(--soft); font-size: 13.5px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#list .more { color: var(--soft); padding: 8px; font-size: 13.5px; }
+.ask { color: var(--ask); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+.go { color: var(--accent); font-weight: 600; }
+
+#detail { overflow-y: auto; padding: 24px 28px 56px; }
+#detail > * { max-width: 860px; }
+.empty { color: var(--soft); }
+#back { display: none; }
+#top { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+#top h2 { font-size: 21px; line-height: 1.3; font-weight: 620; overflow-wrap: anywhere; text-wrap: balance; }
+#stopping { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+.facts { color: var(--soft); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 2px 18px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.need { margin-top: 18px; padding: 14px 16px; background: var(--sheet); border: 1px solid var(--line); border-radius: 8px; }
+.need p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.need .how { margin-top: 10px; color: var(--soft); }
+code { font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+section { margin-top: 30px; }
+section > h3 { font-size: 16px; font-weight: 620; margin-bottom: 8px; }
+details { border-top: 1px solid var(--line); }
+details:last-of-type { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; padding: 10px 4px; display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "▸"; color: var(--soft); width: 10px; }
+details[open] > summary::before { content: "▾"; }
+summary .meta { color: var(--soft); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.calls { padding: 0 4px 14px 28px; }
+.calls li { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 14px; padding: 3px 0; font-size: 13.5px; }
+.calls .name { color: var(--soft); overflow-wrap: anywhere; }
+.calls .name.bad { color: var(--bad); }
+.calls .ms { color: var(--soft); font-variant-numeric: tabular-nums; }
+.calls .wide { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.said li { padding: 10px 0; border-top: 1px solid var(--line); }
+.said li:last-child { border-bottom: 1px solid var(--line); }
+.said .meta { color: var(--soft); font-size: 13.5px; }
+.said p { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 72ch; }
+
+@media (max-width: 760px) {
+  header, #notice { padding-left: 16px; padding-right: 16px; }
+  main { display: block; overflow-y: auto; }
+  #today { margin-left: 0; }
+  #list { border-right: 0; padding: 14px 8px 32px; overflow: visible; }
+  #detail { padding: 14px 16px 48px; overflow: visible; }
+  body.open #list, body:not(.open) #detail { display: none; }
+  #back { display: inline-block; margin-bottom: 12px; }
+  #top { flex-direction: column; gap: 12px; }
+  #stopping { justify-content: flex-start; }
+  .calls { padding-left: 4px; }
+  .calls li { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 5px 0; }
+  .calls .input { grid-column: 1 / -1; grid-row: 2; }
+}
+</style>
+</head>
+<body>
+<header><h1>sto<b>X</b>astic</h1><span id="state"></span><span id="today"></span></header>
+<div id="notice" role="status" hidden></div>
+<main>
+  <nav id="list" aria-label="Tickets"></nav>
+  <article id="detail">
+    <a id="back" href="#">All tickets</a>
+    <p id="none" class="empty"></p>
+    <div id="top" hidden><h2 id="title"></h2><div id="stopping"></div></div>
+    <div id="body"></div>
+  </article>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+// The key and the ticket on show both live after the #, which is never sent to a server.
+const place = () => { const [key = '', ticket = ''] = location.hash.slice(1).split('/'); return { key, ticket }; };
+
+/** Build an element. Text is always set as text: what a ticket says is never read as HTML. */
+function el(tag, attributes, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes ?? {})) if (value !== undefined && value !== false) node.setAttribute(name, value === true ? '' : value);
+  node.append(...children.flat().filter((child) => child !== undefined && child !== null && child !== ''));
+  return node;
+}
+/** A link when the address is a web address, and plain text when it is anything else. */
+const link = (url, text = url) => (/^https?:\/\//i.test(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : el('span', {}, text));
+const linked = (text) => String(text).split(/(https?:\/\/[^\s<>"']+)/).map((part, index) => (index % 2 ? link(part) : part));
+
+const compact = (n) => (n < 1000 ? String(n) : n < 999500 ? `${n < 10000 ? +(n / 1000).toFixed(1) : Math.round(n / 1000)}k` : `${n < 1e7 ? +(n / 1e6).toFixed(1) : Math.round(n / 1e6)}M`);
+const span = (ms) => (ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000 ? `${+(ms / 1000).toFixed(1)}s` : ms < 3600000 ? `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s` : `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m`);
+const clock = (at) => { const date = new Date(at); return isNaN(date) ? '' : date.toLocaleString([], { ...(date.toDateString() === new Date().toDateString() ? {} : { month: 'short', day: 'numeric' }), hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
+const ago = (at) => { const ms = Date.now() - Date.parse(at); return ms < 2000 ? 'just now' : `${span(Math.floor(ms / 1000) * 1000)} ago`; };
+const tool = (name) => name.replace(/^mcp__stoxastic__/, '').replace(/^review:/, 'review ');
+
+const STAGE = { paused: 'Paused', 'needs-answer': 'Question', blocked: 'Blocked', failed: 'Failed', review: 'Awaiting review', queued: 'Queued', working: 'Working', idle: 'Waiting on events', ended: 'Ended' };
+const TONE = { paused: 'ask', 'needs-answer': 'ask', blocked: 'ask', failed: 'bad', review: 'go', working: 'go' };
+const MESSAGE = { request: 'Request', followup: 'Follow-up', resume: 'New message on finished work', recovery: 'Note from stoXastic', proof: 'Sent back by stoXastic' };
+/** How a turn ended, where the trace's own word would need explaining. */
+const OUTCOME = { unproven: 'said ready, sent back' };
+/** What to call where a ticket stands. A turn nobody is running any more was cut off; the next start picks it up. */
+const standing = (ticket, running) => (ticket.stage === 'working' && !running ? ['Interrupted', 'ask'] : [ticket.stage === 'ended' ? `Ended: ${ticket.end}` : STAGE[ticket.stage], TONE[ticket.stage] ?? '']);
+const lastly = (event) => (!event ? '' : event.kind === 'tool' ? `${tool(event.name)} ${event.input}` : event.kind === 'proof' ? `Proof ${event.pass ? 'passed' : 'failed'}` : 'Turn started');
+
+async function ask(path, method = 'GET') {
+  const response = await fetch(path, { method, headers: { authorization: `Bearer ${place().key}` } });
+  const body = await response.json();
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status });
+  return body;
+}
+
+// ---- The list ---------------------------------------------------------------
+function entry(ticket, why) {
+  const { key, ticket: shown } = place();
+  return el('li', {}, el('a', { href: `#${key}/${ticket.id}`, 'data-id': ticket.id, 'aria-current': ticket.id === shown && 'true' }, el('span', { class: 'id' }, ticket.id), el('span', { class: 'title' }, ticket.title), why && el('span', { class: 'why' }, why)));
+}
+function drawList(data) {
+  const focused = document.activeElement?.closest?.('#list a')?.dataset.id;
+  const out = [];
+  const group = (name, rows) => rows.length && out.push(el('h2', {}, name), el('ul', {}, rows));
+  group('Needs you', data.needs.map((ticket) => entry(ticket, [el('span', { class: TONE[ticket.stage] }, ticket.label), ticket.stage === 'review' ? '' : ` ${ticket.text}`])));
+  group('In progress', data.working.map((ticket) => { const [name, tone] = standing(ticket, data.running); return entry(ticket, [el('span', { class: tone }, name), ` ${lastly(ticket.last)}`]); }));
+  group('Waiting on events', data.idle.map((ticket) => entry(ticket)));
+  group('Ended', data.ended.map((ticket) => entry(ticket, ticket.end)));
+  if (data.endedCount > data.ended.length) out.push(el('p', { class: 'more' }, `${data.endedCount - data.ended.length} older tickets ended. See one with: stoxastic show T1`));
+  if (!out.length) out.push(el('p', { class: 'more' }, 'No tickets yet. Ask for work with: stoxastic ask "what you want done"'));
+  $('list').replaceChildren(...out);
+  if (focused) $('list').querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+}
+
+// ---- One ticket -------------------------------------------------------------
+/** Which turns a person has opened or closed, so a refresh leaves them as they were. */
+const opened = new Map();
+let confirming = '';
+let asked = '';
+/** What went wrong with the last stop. It stays up until another is tried or another ticket is opened. */
+let trouble = '';
+
+function drawTurn(ticket, events, index, live) {
+  const end = events.find((event) => event.kind === 'end');
+  const id = `${ticket.id}/${index}`;
+  const meta = end ? [OUTCOME[end.outcome] ?? end.outcome, span(end.ms), end.model, end.usage && `${compact(end.usage.input)} in, ${compact(end.usage.output)} out`] : [live ? 'running' : 'cut off before it ended'];
+  const calls = events.flatMap((event) => {
+    if (event.kind === 'tool') return [el('li', {}, el('span', { class: event.ok ? 'name' : 'name bad' }, tool(event.name), event.ok ? '' : ' failed'), el('code', { class: 'input' }, event.input), el('span', { class: 'ms' }, span(event.ms)))];
+    if (event.kind === 'proof') return [el('li', {}, el('span', { class: `wide ${event.pass ? 'go' : 'bad'}` }, event.pass ? 'Proof passed' : `Proof failed, round ${event.round}: ${event.failed.join('; ')}`))];
+    if (event.kind === 'stop') return [el('li', {}, el('span', { class: 'wide ask' }, `Stopped: ${event.why}`))];
+    if (event.kind === 'end' && event.error) return [el('li', {}, el('span', { class: 'wide bad' }, event.error))];
+    return [];
+  });
+  if (live) calls.push(el('li', {}, el('span', { class: 'wide empty', 'data-since': events.at(-1).at })));
+  const open = opened.get(id) ?? index === ticket.turns.length - 1;
+  const node = el('details', { open }, el('summary', {}, el('strong', {}, `Turn ${index + 1}`), el('span', { class: 'meta' }, [clock(events[0].at), ...meta].filter(Boolean).join('  ·  '))), el('ol', { class: 'calls' }, calls.length ? calls : el('li', {}, el('span', { class: 'wide empty' }, 'No tool was called.'))));
+  node.addEventListener('toggle', () => { if (node.isConnected) opened.set(id, node.open); });
+  return node;
+}
+
+function drawTicket(ticket) {
+  const { used, limit } = ticket.budget;
+  const [state, tone] = standing(ticket, ticket.running);
+  const out = [el('p', { class: 'facts' }, el('span', { class: tone }, state), el('span', {}, `Asked by ${ticket.from}`), el('span', {}, ticket.thread), el('span', {}, `${compact(used)}${limit === null ? '' : ` of ${compact(limit)}`} tokens`), ticket.prs.map((pr) => el('span', {}, link(pr.url, `Pull request #${pr.number}`), ` ${pr.state}`)))];
+  if (ticket.need) {
+    const reply = ticket.stage === 'review' ? ['Review it there. People merge; stoXastic never does.'] : ticket.reply.url ? ['Reply on ', link(ticket.reply.url, 'its thread'), '.'] : ['Reply with ', el('code', {}, ticket.reply.command)];
+    out.push(el('div', { class: 'need' }, el('p', {}, el('span', { class: TONE[ticket.stage] }, ticket.need.label), ' ', linked(ticket.need.text)), el('p', { class: 'how' }, reply)));
+  }
+  const turns = ticket.turns.map((events, index) => drawTurn(ticket, events, index, ticket.running && ticket.stage === 'working' && index === ticket.turns.length - 1)).reverse();
+  out.push(el('section', {}, el('h3', {}, 'What it did'), turns.length ? turns : el('p', { class: 'empty' }, 'Nothing has run on this ticket yet.')));
+  const said = [
+    ...ticket.messages.map((item) => ({ at: item.at, who: `${MESSAGE[item.kind] ?? item.kind}${item.from === 'stoxastic' ? '' : ` from ${item.from}`}`, text: item.text })),
+    ...ticket.reports.map((item) => ({ at: item.at, who: `Worker reported ${item.kind}`, text: [item.summary, item.question, item.url].filter(Boolean).join('\n') })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  out.push(el('section', {}, el('h3', {}, 'What was said'), el('ul', { class: 'said' }, said.map((item) => el('li', {}, el('span', { class: 'meta' }, `${item.who}  ·  ${clock(item.at)}`), el('p', {}, linked(item.text)))))));
+  $('title').textContent = `${ticket.id}  ${ticket.title}`;
+  $('body').replaceChildren(...out);
+  since();
+}
+
+/** The one part that changes every second without anything having happened. */
+const since = () => { for (const node of document.querySelectorAll('[data-since]')) node.textContent = `Working. Last recorded ${ago(node.dataset.since)}.`; };
+
+function drawStop(ticket) {
+  const want = !ticket || ticket.stage === 'ended' ? '' : asked === ticket.id ? (ticket.running ? 'asked' : 'later') : confirming === ticket.id ? 'confirm' : 'offer';
+  const mark = `${ticket?.id}:${want}`;
+  if ($('stopping').dataset.mark === mark) return;
+  $('stopping').dataset.mark = mark;
+  const button = (text, act, kind) => { const node = el('button', { type: 'button', class: kind }, text); node.addEventListener('click', act); return node; };
+  const again = () => drawStop(ticket);
+  const stop = async () => {
+    trouble = '';
+    try { await ask(`/api/tickets/${ticket.id}/stop`, 'POST'); asked = ticket.id; } catch (error) { trouble = `${ticket.id} could not be stopped: ${error.message}`; }
+    confirming = '';
+    again();
+    refresh();
+  };
+  const views = {
+    '': () => [],
+    offer: () => [button('Stop', () => { confirming = ticket.id; again(); })],
+    confirm: () => [button('Keep working', () => { confirming = ''; again(); }), button(`Stop ${ticket.id} for good`, stop, 'final')],
+    asked: () => [el('span', { class: 'empty' }, 'Stopping')],
+    later: () => [el('span', { class: 'empty' }, 'Stops when stoXastic next starts')],
+  };
+  const held = $('stopping').contains(document.activeElement);
+  $('stopping').replaceChildren(...views[want]());
+  // Focus lands on the choice that changes nothing.
+  if (held) $('stopping').querySelector('button')?.focus();
+}
+
+// ---- Keeping up -------------------------------------------------------------
+function notice(text) { if ($('notice').textContent !== text) $('notice').textContent = text; $('notice').hidden = !text; }
+const selecting = () => { const selection = getSelection(); return !!selection && !selection.isCollapsed && $('body').contains(selection.anchorNode); };
+const drawn = { list: '', ticket: '' };
+let turn = 0;
+
+async function refresh() {
+  const mine = ++turn;
+  const { key, ticket: id } = place();
+  document.body.classList.toggle('open', !!id);
+  $('back').setAttribute('href', `#${key}`);
+  try {
+    const [all, one] = await Promise.all([ask('/api/overview'), id ? ask(`/api/tickets/${encodeURIComponent(id)}`).catch((error) => { if (error.status === 404) return null; throw error; }) : undefined]);
+    // A slower answer to an earlier question is out of date.
+    if (mine !== turn) return;
+    const list = JSON.stringify([all, id]);
+    if (list !== drawn.list) { drawList(all); drawn.list = list; }
+    $('state').textContent = all.running ? 'Running' : 'Not running';
+    $('state').className = all.running ? 'go' : 'ask';
+    $('today').textContent = `${compact(all.today.used)}${all.today.limit === null ? '' : ` of ${compact(all.today.limit)}`} tokens today`;
+    document.title = all.needs.length ? `(${all.needs.length}) stoXastic` : 'stoXastic';
+    const unsent = all.unsent ? `${all.unsent} ${all.unsent === 1 ? 'reply is' : 'replies are'} not delivered yet.` : '';
+    notice([trouble, all.running ? '' : 'stoXastic is not running, so nothing here will change. Start it with: stoxastic run', unsent].filter(Boolean).join(' '));
+    $('none').hidden = !!one;
+    $('top').hidden = !one;
+    $('none').textContent = id ? `There is no ticket ${id}.` : 'Choose a ticket to see what it did.';
+    drawStop(one);
+    if (!one) { $('body').replaceChildren(); drawn.ticket = ''; }
+    else {
+      const text = JSON.stringify(one);
+      // Text being selected is about to be copied; it is redrawn once let go.
+      if (text !== drawn.ticket && !selecting()) { drawTicket(one); drawn.ticket = text; } else since();
+    }
+  } catch (error) {
+    if (mine !== turn) return;
+    $('state').textContent = '';
+    notice(error.status === 401 ? 'This address is from an earlier start of the panel. Open the address that stoxastic panel printed last.' : error.status ? `The work could not be read: ${error.message}` : 'The panel was closed. Start it again with: stoxastic panel');
+  }
+}
+addEventListener('hashchange', () => { confirming = ''; trouble = ''; refresh(); if (place().ticket) $('detail').scrollTop = 0; });
+addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, 1000);
+refresh();
+</script>
+</body>
+</html>

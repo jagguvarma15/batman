@@ -28,7 +28,7 @@ bin/stoxastic.js ask "create a file named hello.txt containing the word stoxasti
 bin/stoxastic.js once
 ```
 
-`once` processes what is waiting and exits. `run` keeps listening. `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
+`once` processes what is waiting and exits. `run` keeps listening. `panel` shows the work [on a web page](#watching-it-work); `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
 
 Without a config file, stoXastic listens only to `stoxastic ask`, allows only your OS user, and keeps everything under `.stoxastic/`.
 
@@ -188,6 +188,20 @@ N2  waiting for T4 to be merged
 ```
 
 **A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `stoxastic notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
+
+## Watching it work
+
+```bash
+bin/stoxastic.js panel
+```
+
+prints the address of a page on this machine. It shows what needs you, what is in progress, and for each ticket what was said and what every turn did, a second after it is recorded. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
+
+The page shows and does not decide. The one thing it can do is stop a ticket, as `stoxastic stop` does. Requests and replies still go where the conversation is, and each ticket says where that is.
+
+- **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them.
+- **It listens on this machine only.** `--port <number>` gives it a fixed port.
+- **It shows what stoXastic records.** A tool call appears when it has finished, and tokens are counted when a turn ends. What the model wrote to itself is not recorded.
 
 ## Choosing where the model runs
 
@@ -387,7 +401,7 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 
 ## Not built yet
 
-Proactive work from written rules (with an observe-only mode first), a chat Source, and a web panel.
+Proactive work from written rules (with an observe-only mode first), and a chat Source.
 
 ## Development
 
