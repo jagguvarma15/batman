@@ -370,6 +370,15 @@ test('the trace holds what a worker said and did, and none of the keys stoXastic
     { kind: 'tool', id: 'a', name: 'Bash', input: 'echo [key]', ok: true, ms: 1, spent: 1000 },
   ]);
   assert.equal(loadChange(stateDir, 'T1'), undefined, 'nothing changed, so there is no change to read');
+
+  // Nor does one come in by way of a check's output, or the change itself.
+  const leaky = setup({ checks: [`echo ${key}; false`] });
+  leaky.local.ask('Make total subtract.', 'alice');
+  await new Runtime({ config: leaky.config, sources: [leaky.local], executor: new Scripted(writes(`a - b; // ${key}`, 'Done.')), known: [key] }).once();
+  const proof = new Trace(leaky.stateDir).read('T1').find((event) => event.kind === 'proof');
+  assert.match(JSON.stringify(proof), /\[key\]/);
+  assert.doesNotMatch(JSON.stringify(new Trace(leaky.stateDir).read('T1')), new RegExp(key));
+  assert.match(loadChange(leaky.stateDir, 'T1')!, /\/\/ \[key\]/);
 });
 
 test('a limit reached while the work is being checked pauses it, and nobody is told it is ready', async () => {

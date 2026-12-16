@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,9 @@ import { makePolicy } from '../src/core/gate.ts';
 import type { Limits } from '../src/core/limits.ts';
 import { emptyState, type Report, type State, type Ticket } from '../src/core/model.ts';
 import { lock, runningPid } from '../src/lock.ts';
-import { openPanel, replyTo } from '../src/panel/server.ts';
+import { saveChange } from '../src/change.ts';
+import { openPanel } from '../src/panel/server.ts';
+import { replyTo } from '../src/panel/view.ts';
 import { statePath } from '../src/runtime.ts';
 import { overview } from '../src/status.ts';
 import { saveState } from '../src/store.ts';
@@ -40,11 +42,21 @@ function everyStage(): State {
   return state;
 }
 
+/** A built app of two files, so these tests need no build. */
+function builtApp(): string {
+  const app = mkdtempSync(join(tmpdir(), 'stoxastic-app-'));
+  mkdirSync(join(app, 'assets'));
+  writeFileSync(join(app, 'index.html'), '<title>stoXastic</title><script type="module" src="/assets/app.js"></script>');
+  writeFileSync(join(app, 'assets/app.js'), 'export {};');
+  writeFileSync(join(app, 'notes.txt'), 'not part of the app');
+  return app;
+}
+
 async function open() {
   const stateDir = mkdtempSync(join(tmpdir(), 'stoxastic-panel-'));
   const state = everyStage();
   saveState(statePath(stateDir), state);
-  const panel = await openPanel({ stateDir, limits });
+  const panel = await openPanel({ stateDir, limits, app: builtApp() });
   const { origin, hash } = new URL(panel.url);
   const ask = (path: string, options: RequestInit = {}, key = hash.slice(1)) => fetch(`${origin}${path}`, { ...options, headers: key ? { authorization: `Bearer ${key}` } : {} });
   return { stateDir, state, panel, origin, ask };
@@ -68,7 +80,7 @@ test('the terminal and the panel tell the same: what needs a person, in order, t
   assert.match(terminal, /1 waiting on events, 1 ended\./);
 });
 
-test('without its key the panel gives out an empty page and nothing else', async () => {
+test('without its key the panel gives out the empty app and nothing else', async () => {
   const { stateDir, panel, origin, ask } = await open();
   try {
     const page = await ask('/', {}, '');
@@ -76,10 +88,14 @@ test('without its key the panel gives out an empty page and nothing else', async
     const html = await page.text();
     assert.doesNotMatch(html, /task 1/);
     assert.ok(!html.includes(new URL(panel.url).hash.slice(1)), 'the page does not give its own key away');
-    assert.match(page.headers.get('content-security-policy') ?? '', /default-src 'none'; script-src 'sha256-[\w+/=]+'; style-src 'sha256-/);
+    assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; style-src 'self';/);
+
+    assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /unsafe|http|\*/, 'nothing runs or loads but the app itself');
+    for (const screen of ['/t/T6', '/t/T6/changes', '/insights']) assert.equal(await (await ask(screen, {}, '')).text(), html, screen);
+    assert.match((await ask('/assets/app.js', {}, '')).headers.get('content-type') ?? '', /javascript/);
 
     for (const key of ['', 'wrong']) {
-      for (const [path, method] of [['/api/overview', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/stop', 'POST']] as const) {
+      for (const [path, method] of [['/api/overview', 'GET'], ['/api/stats', 'GET'], ['/api/tickets/T1', 'GET'], ['/api/tickets/T1/change', 'GET'], ['/api/tickets/T1/stop', 'POST']] as const) {
         const refused = await ask(path, { method }, key);
         assert.equal(refused.status, 401, `${method} ${path}`);
         assert.doesNotMatch(await refused.text(), /task 1/);
@@ -105,13 +121,32 @@ test('the panel shows all work, and what each turn of a ticket did', async () =>
     const all = await (await ask('/api/overview')).json();
     assert.equal(all.running, false);
     assert.deepEqual(all.needs.map((ticket: { id: string }) => ticket.id), ['T1', 'T2', 'T3', 'T4', 'T5']);
-    assert.equal(all.working[0].last.input, '<img src=x>', 'the last thing recorded shows in the list');
+    assert.equal(all.working[0].now, undefined, 'nothing runs, so nothing is happening now');
     assert.deepEqual([all.idle.length, all.ended[0].end, all.endedCount, all.today.limit], [1, 'stopped', 1, 5000]);
 
     const one = await (await ask('/api/tickets/T6')).json();
-    assert.deepEqual(one.turns.map((turn: Array<{ kind: string }>) => turn.map((event) => event.kind)), [['start', 'tool', 'end'], ['start', 'tool']]);
+    assert.deepEqual(one.story.map((turn: { steps: Array<{ title: string }> }) => turn.steps.map((step) => step.title)), [['Ran the tests (failed)'], ['Read 1 file']]);
     assert.equal(one.messages[0].text, 'task 6');
     assert.deepEqual(one.budget, { used: 0, limit: 1000 });
+
+    // Asked again with nothing new, it says only that.
+    const first = await ask('/api/tickets/T6');
+    const again = (etag: string) => fetch(first.url, { headers: { authorization: `Bearer ${new URL(panel.url).hash.slice(1)}`, 'if-none-match': etag } });
+    assert.equal((await again(first.headers.get('etag')!)).status, 304);
+    trace.write('T6', { kind: 'say', text: 'Found it.' });
+    assert.equal((await again(first.headers.get('etag')!)).status, 200);
+
+    const unlock = lock(stateDir);
+    const live = await (await ask('/api/overview')).json();
+    assert.equal(live.working[0].now.doing, 'Found it.', 'what it is doing shows in the list');
+    unlock();
+
+    assert.deepEqual(await (await ask('/api/tickets/T6/change')).json(), { diff: '', findings: [] });
+    saveChange(stateDir, 'T6', 'diff --git a/a b/a\n');
+    trace.write('T6', { kind: 'proof', pass: true, round: 1, failed: [], ms: 1, verdict: { pass: true, summary: 'Good.', findings: [{ severity: 'note', where: 'a:1', what: 'Nice.' }] } });
+    const change = await (await ask('/api/tickets/T6/change')).json();
+    assert.deepEqual([change.diff, change.findings[0].what], ['diff --git a/a b/a\n', 'Nice.']);
+    assert.equal((await (await ask('/api/stats')).json()).models[0].tickets, 1);
 
     // A state file that cannot be read is said, and does not bring the panel down.
     writeFileSync(statePath(stateDir), '{"version": 2, "tick');
@@ -122,10 +157,14 @@ test('the panel shows all work, and what each turn of a ticket did', async () =>
   }
 });
 
+test('a panel that was never built says how to build it', async () => {
+  await assert.rejects(openPanel({ stateDir: tmpdir(), limits, app: join(tmpdir(), 'no-such-app') }), /npm run build:panel/);
+});
+
 test('a ticket is looked up by its id, never by a path', async () => {
   const { panel, ask } = await open();
   try {
-    for (const path of ['/api/tickets/T99', '/api/tickets/..%2Fstate', '/api/tickets/__proto__', '/api/tickets/T1%2F..%2FT2', '/api/tickets/%', '/api/nothing', '/state.json']) {
+    for (const path of ['/api/tickets/T99', '/api/tickets/..%2Fstate', '/api/tickets/__proto__', '/api/tickets/T1%2F..%2FT2', '/api/tickets/%', '/api/tickets/T1/changes', '/api/nothing', '/state.json', '/notes.txt', '/assets/..%2Findex.html', '/t/T1/nothing']) {
       assert.equal((await ask(path)).status, 404, path);
     }
   } finally {
