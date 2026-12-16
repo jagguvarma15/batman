@@ -1,15 +1,15 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
-import { usedBy, type Limits } from '../core/limits.ts';
-import { stage, tokens, type State, type Ticket } from '../core/model.ts';
+import { extname, join } from 'node:path';
+import { loadChange } from '../change.ts';
+import type { Limits } from '../core/limits.ts';
 import { runningPid } from '../lock.ts';
 import { requestStop, statePath } from '../runtime.ts';
-import { need, overview } from '../status.ts';
 import { loadState } from '../store.ts';
-import { Trace, turns, type Traced } from '../trace.ts';
+import { Trace } from '../trace.ts';
+import { changeView, overviewView, statsView, ticketView } from './view.ts';
 
 export interface PanelOptions {
   stateDir: string;
@@ -17,6 +17,8 @@ export interface PanelOptions {
   /** 0, or nothing, takes a free port. */
   port?: number;
   now?: () => Date;
+  /** Where the built app is. */
+  app?: string;
 }
 
 export interface Panel {
@@ -25,55 +27,44 @@ export interface Panel {
   close(): Promise<void>;
 }
 
-/** How many ended tickets the overview lists. The rest are only counted. */
-const MOST_ENDED = 20;
+const APP = join(import.meta.dirname, '../../panel/dist');
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+};
+
+/**
+ * Only the app's own files run or load, whatever text a ticket manages to put
+ * on the page, and nothing comes from or goes to anywhere else.
+ */
+const POLICY =
+  "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/** An address inside the app. The app itself shows the right screen for it. */
+const SCREEN = /^\/(insights|t\/T\d+(\/(changes|time|messages))?)?$/;
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest();
 
-/** Where a person answers a ticket: its GitHub thread, or a command. */
-export function replyTo(ticket: Ticket): { url: string } | { command: string } {
-  const thread = ticket.threads[0] ?? '';
-  const github = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(thread);
-  if (ticket.source === 'github' && github) return { url: `https://github.com/${github[1]}/issues/${github[2]}` };
-  const name = /^[\w./-]+$/.test(thread) ? thread : `'${thread.replaceAll("'", `'\\''`)}'`;
-  return { command: `stoxastic ask --thread ${name} "your reply"` };
+interface File {
+  type: string;
+  body: Buffer;
 }
 
-const row = (ticket: Ticket) => ({ id: ticket.id, title: ticket.title, stage: stage(ticket), end: ticket.end?.reason, tokens: tokens(ticket.usage) });
-
-/** All work at a glance. `lastOf` gives the last thing a ticket's trace recorded. */
-export function overviewView(state: State, limits: Limits, now: Date, lastOf: (id: string) => Traced | undefined) {
-  const { needs, working, idle, ended, unsent, today } = overview(state, limits, now);
-  return {
-    needs: needs.map(({ ticket, label, text }) => ({ ...row(ticket), label, text })),
-    working: working.map((ticket) => ({ ...row(ticket), last: ticket.running ? lastOf(ticket.id) : undefined })),
-    idle: idle.map(row),
-    ended: ended
-      .toSorted((a, b) => (b.end?.at ?? '').localeCompare(a.end?.at ?? ''))
-      .slice(0, MOST_ENDED)
-      .map(row),
-    endedCount: ended.length,
-    unsent,
-    today,
-  };
-}
-
-/** One ticket, with everything its turns did. */
-export function ticketView(ticket: Ticket, limits: Limits, events: Traced[]) {
-  return {
-    ...row(ticket),
-    need: need(ticket),
-    reply: replyTo(ticket),
-    from: ticket.mandate.actor,
-    thread: ticket.threads[0],
-    createdAt: ticket.createdAt,
-    prs: ticket.prs,
-    // Against the limit, tokens count from when a person last restarted the work.
-    budget: { used: usedBy(ticket), limit: limits.ticketTokens },
-    messages: ticket.inputs.map(({ kind, from, text, at, delivered }) => ({ kind, from, text, at, delivered })),
-    reports: ticket.reports,
-    turns: turns(events),
-  };
+/** Every file of the built app, by the path it is asked for. What is not in here is never served. */
+function loadApp(dir: string): Map<string, File> {
+  if (!existsSync(join(dir, 'index.html'))) throw new Error('The panel has not been built. In a clone of stoXastic, run: npm install && npm run build:panel');
+  const files = new Map<string, File>();
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    const type = TYPES[extname(entry.name)];
+    if (!entry.isFile() || !type) continue;
+    const path = join(entry.parentPath, entry.name);
+    files.set(`/${path.slice(dir.length + 1).replaceAll('\\', '/')}`, { type, body: readFileSync(path) });
+  }
+  return files;
 }
 
 /**
@@ -81,7 +72,7 @@ export function ticketView(ticket: Ticket, limits: Limits, events: Traced[]) {
  * its own: it reads the files stoXastic writes, and changes none of them. A
  * stop goes the way `stoxastic stop` does.
  *
- * Nothing but the empty page is served without the key. Workers are closed off
+ * Nothing but the empty app is served without the key. Workers are closed off
  * from stoXastic's state but can reach services on this machine, so an open
  * panel would hand them that state, and let them stop each other's work.
  */
@@ -90,11 +81,8 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
   const key = randomBytes(24).toString('base64url');
   const expected = sha256(key);
   const trace = new Trace(stateDir);
-  const page = readFileSync(join(import.meta.dirname, '../../panel/index.html'), 'utf8');
-  // Only the page's own script and style run, whatever text a ticket manages to put on it.
-  const hashOf = (tag: string) => `'sha256-${sha256(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(page)?.[1] ?? '').toString('base64')}'`;
-  const policy = `default-src 'none'; script-src ${hashOf('script')}; style-src ${hashOf('style')}; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
-  const common = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+  const app = loadApp(options.app ?? APP);
+  const common = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': POLICY };
 
   const allowed = (request: IncomingMessage) => {
     const given = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1];
@@ -104,26 +92,34 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
   const handle = (request: IncomingMessage, response: ServerResponse): void => {
     const path = new URL(request.url ?? '/', 'http://panel').pathname;
     const send = (status: number, body: unknown) => {
-      response.writeHead(status, { ...common, 'content-type': 'application/json' });
-      response.end(JSON.stringify(body));
+      const text = JSON.stringify(body);
+      // Most of the time nothing has changed since the page last asked, and it is told only that.
+      const tag = `"${sha256(text).toString('base64url')}"`;
+      const same = status === 200 && request.headers['if-none-match'] === tag;
+      response.writeHead(same ? 304 : status, { ...common, 'cache-control': 'no-store', 'content-type': 'application/json', etag: tag });
+      response.end(same ? undefined : text);
     };
-    if (request.method === 'GET' && path === '/') {
-      response.writeHead(200, { ...common, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': policy });
-      return void response.end(page);
+    const file = request.method === 'GET' ? app.get(SCREEN.test(path) ? '/index.html' : path) : undefined;
+    if (file) {
+      // A built file's name changes with its content. The page that names them must always be fresh.
+      const lasting = path.startsWith('/assets/');
+      response.writeHead(200, { ...common, 'cache-control': lasting ? 'max-age=31536000, immutable' : 'no-store', 'content-type': file.type });
+      return void response.end(file.body);
     }
     if (!path.startsWith('/api/')) return send(404, { error: 'There is nothing here.' });
     if (!allowed(request)) return send(401, { error: 'This address has no valid key.' });
 
-    const state = loadState(statePath(stateDir));
     const running = runningPid(stateDir) !== undefined;
-    if (request.method === 'GET' && path === '/api/overview') {
-      return send(200, { running, ...overviewView(state, limits, now(), (id) => trace.read(id).at(-1)) });
-    }
-    const [, id = '', stop] = /^\/api\/tickets\/(T\d+)(\/stop)?$/.exec(path) ?? [];
+    if (request.method === 'GET' && path === '/api/stats') return send(200, statsView(trace.tickets().map((id) => trace.read(id)), now()));
+    const state = loadState(statePath(stateDir));
+    if (request.method === 'GET' && path === '/api/overview') return send(200, overviewView(state, limits, now(), running, (id) => trace.read(id)));
+
+    const [, id = '', part] = /^\/api\/tickets\/(T\d+)(?:\/(stop|change))?$/.exec(path) ?? [];
     const ticket = Object.hasOwn(state.tickets, id) ? state.tickets[id] : undefined;
     if (!ticket) return send(404, { error: 'There is no such ticket.' });
-    if (request.method === 'GET' && !stop) return send(200, { running, ...ticketView(ticket, limits, trace.read(id)) });
-    if (request.method === 'POST' && stop) {
+    if (request.method === 'GET' && !part) return send(200, ticketView(ticket, limits, running, trace.read(id), loadChange(stateDir, id) !== undefined));
+    if (request.method === 'GET' && part === 'change') return send(200, changeView(loadChange(stateDir, id), trace.read(id)));
+    if (request.method === 'POST' && part === 'stop') {
       if (ticket.state === 'ended') return send(409, { error: `${id} has already ended.` });
       requestStop(stateDir, id);
       return send(202, { running });
@@ -136,7 +132,7 @@ export async function openPanel(options: PanelOptions): Promise<Panel> {
       handle(request, response);
     } catch (error) {
       // A file caught halfway through being written reads fine on the next try.
-      if (!response.headersSent) response.writeHead(500, { ...common, 'content-type': 'application/json' });
+      if (!response.headersSent) response.writeHead(500, { ...common, 'cache-control': 'no-store', 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
     }
   });
