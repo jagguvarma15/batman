@@ -61,7 +61,7 @@ test('a request runs to a result, and a later message resumes the same session',
   const { stateDir, config, local, replies } = setup('mkdir "$STOXASTIC_DIR" && echo "$STOXASTIC_TICKET" > "$STOXASTIC_DIR/prepared"');
   const executor = new Scripted(
     (turn) => {
-      turn.called?.({ name: 'Bash', input: 'npm test', ok: true, ms: 3 });
+      turn.did?.({ kind: 'tool', name: 'Bash', input: 'npm test', ok: true, ms: 3 });
       return { sessionId: 's1', route: 'scripted', usage: { input: 10, output: 2 }, reports: [report('progress'), report('ready', { summary: 'Added the page.' })] };
     },
     () => ({ sessionId: 's1', reports: [report('dropped')] }),
@@ -72,8 +72,8 @@ test('a request runs to a result, and a later message resumes the same session',
 
   assert.equal(executor.turns.length, 1, 'only the allowed sender started work');
   const traced = new Trace(stateDir).read('T1');
-  assert.deepEqual(traced.map((event) => event.kind), ['start', 'tool', 'end']);
-  assert.deepEqual({ ...traced[2], at: '', ms: 0 }, { at: '', kind: 'end', outcome: 'ready', ms: 0, route: 'scripted', usage: { input: 10, output: 2 } });
+  assert.deepEqual(traced.map((event) => event.kind), ['start', 'tool', 'proving', 'end']);
+  assert.deepEqual({ ...traced[3], at: '', ms: 0 }, { at: '', kind: 'end', outcome: 'ready', ms: 0, route: 'scripted', usage: { input: 10, output: 2 } });
   assert.equal(readFileSync(join(executor.turns[0]!.dir, 'prepared'), 'utf8').trim(), 'T1');
   assert.match(executor.prompts[0]!, /Ticket T1: add a status page/);
   assert.deepEqual(replies(), ['On it. Tracking this as T1.', 'T1 is ready: Added the page.']);

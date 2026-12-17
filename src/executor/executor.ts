@@ -1,13 +1,24 @@
 import type { ZodRawShape } from 'zod';
 import type { Input, Report, Ticket, Usage } from '../core/model.ts';
 
-/** One tool call a worker made. */
-export interface ToolCall {
+/**
+ * One thing a session did, told as it happens: it said something to whoever
+ * follows its work, it began a tool call, or a call came back. What a model
+ * thinks to itself is never among them.
+ */
+export type Activity =
+  | { kind: 'say'; text: string }
+  | ({ kind: 'call' } & Calling)
+  | ({ kind: 'tool'; ok: boolean; ms: number } & Partial<Pick<Calling, 'id'>> & Omit<Calling, 'id'>);
+
+export interface Calling {
+  /** Joins a call's beginning to its end. */
+  id: string;
+  /** Set on a helper's call: the id of the call that sent the helper. */
+  by?: string;
   name: string;
   /** Its input in one short line: the command, the file, the pattern. */
   input: string;
-  ok: boolean;
-  ms: number;
 }
 
 export interface Turn {
@@ -21,8 +32,8 @@ export interface Turn {
   facts: string[];
   /** Called as the turn goes, with the tokens it has used so far, so a limit can stop it midway. */
   spent?(usage: Usage): void;
-  /** Called after each tool call, for the trace. */
-  called?(call: ToolCall): void;
+  /** Called with each thing the session does, for the trace. */
+  did?(activity: Activity): void;
 }
 
 export interface TurnResult {
@@ -56,7 +67,7 @@ export interface Consult {
   answer: { name: string; description: string; shape: ZodRawShape };
   signal: AbortSignal;
   spent?(usage: Usage): void;
-  called?(call: ToolCall): void;
+  did?(activity: Activity): void;
 }
 
 export interface Consulted {

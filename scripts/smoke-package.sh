@@ -23,6 +23,8 @@ installed=$work/app/node_modules/stoxastic
 stoxastic=$work/app/node_modules/.bin/stoxastic
 
 [ ! -e "$installed/src" ] || fail "the package holds the source, so it would try to run it"
+[ ! -e "$installed/panel/src" ] || fail "the package holds the panel's source, which nothing in it can build"
+[ ! -e "$work/app/node_modules/react" ] || fail "the panel's libraries are installed, though they are built into it"
 [ "$("$stoxastic" --version)" = "$(node -p "require('$root/package.json').version")" ] || fail "--version"
 "$stoxastic" providers | grep -q ollama || fail "the provider definitions are missing"
 "$stoxastic" status | grep -q "Nothing needs you" || fail "status"
@@ -45,6 +47,13 @@ until grep -q '^The panel is at' panel.log; do
   sleep 0.2
 done
 address=$(sed -n 's|^The panel is at \(http://[^#]*\)#.*|\1|p' panel.log)
-node -e "fetch('$address').then(async (r) => process.exit(r.ok && (await r.text()).includes('<title>stoXastic') ? 0 : 1))" || fail "the panel page is missing"
+# The page, and every file it names.
+node --input-type=module -e "
+  const page = await (await fetch('$address')).text();
+  const files = [...page.matchAll(/(?:src|href)=\"(\/[^\"]+)\"/g)].map((match) => match[1]);
+  const missing = [];
+  for (const file of files) if (!(await fetch(new URL(file, '$address'))).ok) missing.push(file);
+  if (!page.includes('<title>stoXastic') || !files.some((file) => file.endsWith('.js')) || missing.length) throw new Error('missing: ' + missing);
+" || fail "the panel is missing, or a file of it"
 
 echo "The package installs and works."

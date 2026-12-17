@@ -26,7 +26,8 @@ import { LocalSource } from './sources/local.ts';
 import type { Source } from './sources/source.ts';
 import { overview } from './status.ts';
 import { loadState } from './store.ts';
-import { renderStats, renderTrace, span, Trace } from './trace.ts';
+import { span } from './span.ts';
+import { renderStats, renderTrace, Trace } from './trace.ts';
 
 const USAGE = `stoXastic: a proactive coding agent
 

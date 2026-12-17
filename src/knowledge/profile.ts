@@ -62,7 +62,7 @@ export interface Surveyed {
 }
 
 /** Have a read-only session survey the repository in `dir`. */
-export async function survey(executor: Executor, job: Pick<Consult, 'dir' | 'signal' | 'spent' | 'called'>): Promise<Surveyed> {
+export async function survey(executor: Executor, job: Pick<Consult, 'dir' | 'signal' | 'spent' | 'did'>): Promise<Surveyed> {
   if (!executor.consult) return { error: 'this executor cannot run a surveying session' };
   const { answer, ...rest } = await executor
     .consult({

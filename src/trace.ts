@@ -1,15 +1,23 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compact } from './core/limits.ts';
-import { tokens, type Ticket, type Usage } from './core/model.ts';
+import type { Ticket, Usage } from './core/model.ts';
+import type { Activity } from './executor/executor.ts';
+import type { Checked } from './proof/checks.ts';
+import type { Verdict } from './proof/review.ts';
+import { span } from './span.ts';
+import { modelStats } from './stats.ts';
 
 /** One thing that happened while a ticket was worked. */
 export type TraceEvent =
   /** A turn began, with these kinds of input. */
   | { kind: 'start'; inputs: string[] }
-  | { kind: 'tool'; name: string; input: string; ok: boolean; ms: number }
-  /** stoXastic checked work its worker called ready. `failed` names what did not pass. */
-  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage }
+  /** What the session said or did. A finished call says how many tokens the turn had used by then. */
+  | (Activity & { spent?: number })
+  /** stoXastic began to check work its worker called ready. */
+  | { kind: 'proving'; round: number }
+  /** How that went. `failed` names what did not pass; the rest is the detail behind it. */
+  | { kind: 'proof'; pass: boolean; round: number; failed: string[]; ms: number; usage?: Usage; checks?: Checked[]; verdict?: Verdict; unreviewed?: string }
   /** A limit stopped the turn. */
   | { kind: 'stop'; why: string }
   /** A turn ended. `outcome` is what it reported, or how it was cut short. */
@@ -46,15 +54,6 @@ export class Trace {
   }
 }
 
-/** A length of time a person can read at a glance: 80ms, 8.2s, 4m 12s, 1h 4m. */
-export function span(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${Number((ms / 1000).toFixed(1))}s`;
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 60) return `${minutes}m ${Math.round((ms % 60_000) / 1000)}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
 const clock = (at: string) => new Date(at).toTimeString().slice(0, 8);
 const used = (usage?: Usage) => (usage ? `${compact(usage.input)} in, ${compact(usage.output)} out` : 'no tokens counted');
 const served = (event: { route?: string; model?: string }) => [event.route, event.model].filter(Boolean).join(' · ') || 'no provider';
@@ -80,6 +79,7 @@ export function renderTrace(ticket: Ticket, events: Traced[]): string {
     out.push('', `Turn ${index + 1}  ${clock(turn[0]?.at ?? '')}  ${head}`);
     const width = Math.max(4, ...turn.map((event) => (event.kind === 'tool' ? event.name.length : 0)));
     for (const event of turn) {
+      if (event.kind === 'say') out.push(`    "${event.text.replace(/\s+/g, ' ')}"`);
       if (event.kind === 'tool') out.push(`  ${event.ok ? ' ' : '✗'} ${event.name.padEnd(width)}  ${event.input}  (${span(event.ms)})`);
       if (event.kind === 'proof') out.push(`  Proof ${event.pass ? 'passed' : `failed (round ${event.round}): ${event.failed.join('; ')}`}  (${span(event.ms)}${event.usage ? `, ${used(event.usage)}` : ''})`);
       if (event.kind === 'stop') out.push(`  Stopped: ${event.why}`);
@@ -89,48 +89,25 @@ export function renderTrace(ticket: Ticket, events: Traced[]): string {
   return out.join('\n');
 }
 
-const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)] ?? 0;
 const share = (part: number, whole: number) => (whole ? `${Math.round((100 * part) / whole)}%` : '-');
 
-/**
- * How each model has done, from every trace: how many tickets it brought to
- * ready, how often its work passed stoXastic's proof the first time, and what
- * that cost. A ticket counts for the model that last worked it.
- */
+/** How each model has done, as a table for the terminal. */
 export function renderStats(traces: Traced[][]): string {
-  const rows = new Map<string, { tickets: number; ready: number; proved: number; first: number; turns: number[]; tokens: number[]; calls: number; failed: number }>();
-  for (const events of traces) {
-    const ends = events.filter((event) => event.kind === 'end');
-    const last = ends.at(-1);
-    if (!last) continue;
-    const row = rows.get(served(last)) ?? { tickets: 0, ready: 0, proved: 0, first: 0, turns: [], tokens: [], calls: 0, failed: 0 };
-    rows.set(served(last), row);
-    row.tickets += 1;
-    if (ends.some((end) => end.outcome === 'ready')) row.ready += 1;
-    const proof = events.find((event) => event.kind === 'proof');
-    if (proof) row.proved += 1;
-    if (proof?.pass) row.first += 1;
-    row.turns.push(...ends.map((end) => end.ms));
-    row.tokens.push(ends.reduce((sum, end) => sum + tokens(end.usage), 0));
-    const calls = events.filter((event) => event.kind === 'tool');
-    row.calls += calls.length;
-    row.failed += calls.filter((call) => !call.ok).length;
-  }
-  if (rows.size === 0) return 'No turn has run yet.';
-  const table = [
+  const rows = modelStats(traces);
+  if (rows.length === 0) return 'No turn has run yet.';
+  return align([
     ['Model', 'Tickets', 'Ready', 'Proved first time', 'Turns', 'Tokens/ticket', 'Time/turn', 'Tool errors'],
-    ...[...rows].map(([model, row]) => [
-      model,
+    ...rows.map((row) => [
+      row.model,
       String(row.tickets),
       share(row.ready, row.tickets),
       share(row.first, row.proved),
-      String(row.turns.length),
-      compact(median(row.tokens)),
-      span(median(row.turns)),
+      String(row.turns),
+      compact(row.tokens),
+      span(row.ms),
       share(row.failed, row.calls),
     ]),
-  ];
-  return align(table);
+  ]);
 }
 
 /** Lay rows out in columns: the first left-aligned, the rest right-aligned. */
