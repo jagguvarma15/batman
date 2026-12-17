@@ -60,7 +60,7 @@ const used = (usage?: Usage) => (usage ? `${compact(usage.input)} in, ${compact(
 const served = (event: { route?: string; model?: string }) => [event.route, event.model].filter(Boolean).join(' · ') || 'no provider';
 
 /** The events of each turn, in order. A turn that never ended is one that is running or was cut off. */
-function turns(events: Traced[]): Traced[][] {
+export function turns(events: Traced[]): Traced[][] {
   const out: Traced[][] = [];
   for (const event of events) {
     if (event.kind === 'start' || out.length === 0) out.push([]);

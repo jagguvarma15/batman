@@ -108,9 +108,10 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
     return record(state, trigger, 'followup', 'delivered to the open work on this thread', now, open.map((ticket) => ticket.id));
   }
 
-  // An ended ticket keeps its mandate; a message resumes it if the mandate still holds.
+  // An ended ticket keeps its mandate; a message to the agent resumes it if the mandate still
+  // holds. Talk that goes on around finished work, such as a "thanks", is not a request for more.
   const ended = live.at(-1);
-  if (ended && isAllowed(policy, ended.mandate.source, ended.mandate.actor)) {
+  if (ended && verdict.strength === 'explicit' && isAllowed(policy, ended.mandate.source, ended.mandate.actor)) {
     ended.state = 'open';
     delete ended.end;
     restart(ended);

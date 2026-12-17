@@ -36,6 +36,16 @@ export interface Sandbox {
 
 /** Where credentials live. A worker reads none of them, whatever the request says. */
 const CREDENTIALS = ['.ssh', '.aws', '.gnupg', '.claude', '.config/gcloud', '.azure', '.kube', '.docker/config.json', '.netrc', '.pypirc', 'Library/Keychains'];
+/**
+ * Where browsers keep their profiles: logins, cookies, and a history of every
+ * address opened, which includes the panel's, with the key in it.
+ */
+const BROWSERS = [
+  ...['Google/Chrome', 'Google/Chrome Beta', 'Google/Chrome Canary', 'Chromium', 'Microsoft Edge', 'BraveSoftware', 'Arc', 'Vivaldi', 'com.operasoftware.Opera', 'Firefox', 'zen'].map((name) => `Library/Application Support/${name}`),
+  ...['Library/Safari', 'Library/Cookies', 'Library/Containers/com.apple.Safari'],
+  ...['google-chrome', 'google-chrome-beta', 'chromium', 'microsoft-edge', 'BraveSoftware', 'vivaldi', 'opera'].map((name) => `.config/${name}`),
+  ...['.mozilla', '.zen', 'snap/firefox', 'snap/chromium', '.var/app'],
+];
 /** Where the work itself has to reach: the code host and the package registries. */
 const HOSTS = ['github.com', '*.github.com', '*.githubusercontent.com', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org'];
 
@@ -53,7 +63,7 @@ export function sandboxFor(dir: string, config: Config, home = homedir()): Sandb
     dir,
     writable: [dir, ...git, cache, ...config.sandbox.write.map((path) => within(home, path))],
     locked: git.flatMap((data) => [join(data, 'config'), join(data, 'hooks')]),
-    unreadable: [...CREDENTIALS.map((path) => join(home, path)), join(config.home, '.env'), config.stateDir, ...config.sandbox.deny.map((path) => within(home, path))],
+    unreadable: [...[...CREDENTIALS, ...BROWSERS].map((path) => join(home, path)), join(config.home, '.env'), config.stateDir, ...config.sandbox.deny.map((path) => within(home, path))],
     readable: [dir, ...git, cache],
     hosts: [...HOSTS, ...config.sandbox.network],
     trust: process.platform === 'darwin',

@@ -124,13 +124,17 @@ test('a follow-up that arrives mid-turn keeps the ticket open', () => {
   assert.equal(pending(state).length, 1);
 });
 
-test('a message resumes ended work under the same mandate while the mandate holds', () => {
+test('a message to the agent resumes ended work under the same mandate while the mandate holds', () => {
   const state = emptyState();
   intake(state, trigger(), policy);
   deliver(state, 'T1');
   applyReport(state, 'T1', report('ready'));
 
-  assert.equal(intake(state, trigger({ addressed: null, text: 'the test still flakes on CI' }), policy)?.kind, 'resume');
+  assert.equal(intake(state, trigger({ addressed: null, text: 'thanks, that fixed it' }), policy)?.kind, 'ignore', 'talk around finished work starts no turn');
+  assert.equal(state.tickets.T1!.state, 'ended');
+  assert.equal(pending(state).length, 0);
+
+  assert.equal(intake(state, trigger({ text: '@stoxastic the test still flakes on CI' }), policy)?.kind, 'resume');
   assert.equal(state.tickets.T1!.state, 'open');
   assert.equal(Object.keys(state.tickets).length, 1);
 

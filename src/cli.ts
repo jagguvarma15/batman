@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CONFIG_FILE, configDir, exampleConfig, loadConfig, loadEnv, type Config } from './config.ts';
-import { compact, dayOf, usedOn, type Limits } from './core/limits.ts';
-import { openPullRequests, stage, type Stage, type State, type Ticket } from './core/model.ts';
+import { compact, type Limits } from './core/limits.ts';
+import type { State, Ticket } from './core/model.ts';
 import { runSuite } from './eval/run.ts';
 import { renderComparison, renderResults, type Results } from './eval/score.ts';
 import { BUILT_IN_TASKS, loadTasks } from './eval/suite.ts';
@@ -14,6 +14,8 @@ import { resolveSeats } from './executor/roles.ts';
 import { learn } from './knowledge/learn.ts';
 import { Notes, renderNotes } from './knowledge/notes.ts';
 import { loadProfile, renderProfile } from './knowledge/profile.ts';
+import { lock } from './lock.ts';
+import { openPanel } from './panel/server.ts';
 import { checksFor, preflight } from './preflight.ts';
 import { run } from './process.ts';
 import { BUILT_IN, loadProviders, resolveRoute, secretsOf, type Definition } from './providers.ts';
@@ -22,6 +24,7 @@ import { githubEnv, sandboxFor } from './sandbox.ts';
 import { GitHubSource } from './sources/github.ts';
 import { LocalSource } from './sources/local.ts';
 import type { Source } from './sources/source.ts';
+import { overview } from './status.ts';
 import { loadState } from './store.ts';
 import { renderStats, renderTrace, span, Trace } from './trace.ts';
 
@@ -38,6 +41,8 @@ const USAGE = `stoXastic: a proactive coding agent
   stoxastic ask <request>              ask for work from the command line
       --thread <name>               continue an existing conversation
   stoxastic status                     what needs you, and what is in progress
+  stoxastic panel                      the same on a local web page, as it happens
+      --port <number>               on this port instead of a free one
   stoxastic show <ticket>              what a ticket's turns did: each tool call, the tokens, the time
   stoxastic stats                      how each model has done across all tickets
   stoxastic learn                      survey the repository and keep the setup and check commands that pass
@@ -55,6 +60,7 @@ const USAGE = `stoXastic: a proactive coding agent
       --compare <a.json> <b.json>   show what changed between two earlier runs
 
   --config <path>                   use another config file
+  --version                         print stoXastic's version
 
 Keys are read from the environment and from a .env file next to the config.
 STOXASTIC_PROVIDER and STOXASTIC_MODEL override the config for one run.
@@ -99,23 +105,6 @@ async function ready(config: Config, executor: Executor, skip: boolean | undefin
   if (!(await check(config, executor))) throw new Error('stoXastic cannot start: fix the items marked ✗, then run it again.');
 }
 
-/** Two agents on one state directory would both answer every request. */
-function lock(stateDir: string): () => void {
-  mkdirSync(stateDir, { recursive: true });
-  const path = join(stateDir, 'runtime.pid');
-  if (existsSync(path)) {
-    const pid = Number(readFileSync(path, 'utf8'));
-    let alive = false;
-    try {
-      process.kill(pid, 0);
-      alive = true;
-    } catch {}
-    if (alive) throw new Error(`stoXastic is already running here (pid ${pid}).`);
-  }
-  writeFileSync(path, String(process.pid));
-  return () => rmSync(path, { force: true });
-}
-
 function line(ticket: Ticket, detail?: string): string {
   const used = ticket.usage ? `  ·  ${compact(ticket.usage.input)} tokens in, ${compact(ticket.usage.output)} out` : '';
   return `  ${ticket.id}  ${ticket.title}${detail ? `\n      ${detail}` : ''}\n      ${ticket.threads[0]}${used}`;
@@ -123,34 +112,16 @@ function line(ticket: Ticket, detail?: string): string {
 
 /** What needs a person comes first; a healthy state takes almost no space. */
 export function renderStatus(state: State, limits?: Limits, now = new Date()): string {
-  const by = new Map<Stage, Ticket[]>();
-  for (const ticket of Object.values(state.tickets)) by.set(stage(ticket), [...(by.get(stage(ticket)) ?? []), ticket]);
-  const last = (ticket: Ticket) => ticket.reports.findLast((report) => report.kind !== 'progress');
+  const { needs, working, idle, ended, unsent, today } = overview(state, limits, now);
   const out: string[] = [];
-
-  const needs = [
-    ...(by.get('paused') ?? []).map((ticket) => line(ticket, `Paused: ${ticket.held?.reason}. Reply on its thread to let it continue.`)),
-    ...(by.get('needs-answer') ?? []).map((ticket) => line(ticket, `Question: ${last(ticket)?.question}`)),
-    ...(by.get('blocked') ?? []).map((ticket) => line(ticket, `Blocked: ${last(ticket)?.summary}`)),
-    ...(by.get('failed') ?? []).map((ticket) => line(ticket, `Failed: ${last(ticket)?.summary}`)),
-    ...(by.get('review') ?? []).map((ticket) => line(ticket, `Awaiting review: ${openPullRequests(ticket).map((pr) => pr.url).join(' ')}`)),
-  ];
-  if (needs.length) out.push('Needs you', ...needs, '');
-
-  const working = [...(by.get('working') ?? []), ...(by.get('queued') ?? [])];
+  if (needs.length) out.push('Needs you', ...needs.map((need) => line(need.ticket, `${need.label}: ${need.text}`)), '');
   if (working.length) out.push('In progress', ...working.map((ticket) => line(ticket)), '');
-
-  const unsent = state.outbox.filter((item) => !item.sent).length;
   if (unsent) out.push(`${unsent} repl${unsent === 1 ? 'y' : 'ies'} not yet delivered.`, '');
-
-  const idle = by.get('idle')?.length ?? 0;
-  const ended = by.get('ended')?.length ?? 0;
   if (!needs.length && !working.length) out.push('Nothing needs you.');
-  out.push(`${idle} waiting on events, ${ended} ended.`);
-  if (limits && limits.dailyTokens !== null) {
-    const used = usedOn(state, dayOf(now));
-    const full = used >= limits.dailyTokens ? ' Nothing more runs until tomorrow.' : '';
-    out.push(`Today: ${compact(used)} of ${compact(limits.dailyTokens)} tokens used.${full}`);
+  out.push(`${idle.length} waiting on events, ${ended.length} ended.`);
+  if (today.limit !== null) {
+    const full = today.used >= today.limit ? ' Nothing more runs until tomorrow.' : '';
+    out.push(`Today: ${compact(today.used)} of ${compact(today.limit)} tokens used.${full}`);
   }
   return out.join('\n');
 }
@@ -162,6 +133,7 @@ export async function main(argv: string[]): Promise<void> {
     options: {
       config: { type: 'string' },
       thread: { type: 'string' },
+      port: { type: 'string' },
       'no-check': { type: 'boolean' },
       dir: { type: 'string' },
       show: { type: 'boolean' },
@@ -174,9 +146,14 @@ export async function main(argv: string[]): Promise<void> {
       tasks: { type: 'string' },
       compare: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
     },
   });
   const [command, ...rest] = positionals;
+  if (values.version) {
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string };
+    return void console.log(version);
+  }
   if (!command || values.help) return void console.log(USAGE);
 
   if (command === 'init') {
@@ -266,6 +243,16 @@ export async function main(argv: string[]): Promise<void> {
     }
     case 'status':
       return void console.log(renderStatus(loadState(statePath(config.stateDir)), config.limits));
+    case 'panel': {
+      const port = Number(values.port ?? 0);
+      if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`"${values.port}" is not a port. Name one from 1 to 65535.`);
+      const panel = await openPanel({ stateDir: config.stateDir, limits: config.limits, port });
+      console.log(`The panel is at ${panel.url}\nThe address holds its key, so share it with nobody. Press Ctrl-C to close the panel; the work goes on without it.`);
+      await new Promise<void>((done) => {
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => done());
+      });
+      return void (await panel.close());
+    }
     case 'show': {
       const state = loadState(statePath(config.stateDir));
       const ticket = state.tickets[rest[0]?.toUpperCase() ?? ''];

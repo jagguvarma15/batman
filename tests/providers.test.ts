@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { test } from 'node:test';
 import { renderProviders } from '../src/cli.ts';
 import { loadConfig, loadEnv } from '../src/config.ts';
@@ -180,4 +180,15 @@ test('stoxastic providers lists each provider, its place in use, and what it sti
   assert.match(lines[3] ?? '', /^ {2}2 ✗ openai\s+openai\s+OpenAI/);
   assert.match(lines[4] ?? '', /set OPENAI_API_KEY; name a model$/);
   assert.match(listing, /\n {4}✓ claude\s+native/);
+});
+
+test('the script that starts a local provider is named by where it is, so it can be run from anywhere', () => {
+  const providers = loadProviders();
+  for (const [name, provider] of Object.entries(providers).filter(([, provider]) => provider.serve)) {
+    const { serve } = resolveRoute(name, provider, { model: 'm' }, {});
+    assert.ok(isAbsolute(serve!.replaceAll("'", '')), `${name}: ${serve}`);
+    assert.ok(serve!.includes(provider.serve!));
+  }
+  const own = { ...providers.ollama!, serve: 'tools/mine.sh' };
+  assert.equal(resolveRoute('ollama', own, { model: 'm' }, {}).serve, 'tools/mine.sh', 'a script of your own is left as you named it');
 });

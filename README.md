@@ -14,7 +14,7 @@ The design is inspired by DeepSeek's [dsh-superagent prototype](https://github.c
 
 ## Try it
 
-Requires Node 24 or later and a model to work with: a logged-in Claude Code by default, or any provider in [Choosing where the model runs](#choosing-where-the-model-runs). There is no build step; Node runs the TypeScript directly.
+Requires Node 24 or later and a model to work with: a logged-in Claude Code by default, or any provider in [Choosing where the model runs](#choosing-where-the-model-runs). From a clone there is no build step; Node runs the TypeScript directly.
 
 ```bash
 npm install
@@ -28,9 +28,29 @@ bin/stoxastic.js ask "create a file named hello.txt containing the word stoxasti
 bin/stoxastic.js once
 ```
 
-`once` processes what is waiting and exits. `run` keeps listening. `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
+`once` processes what is waiting and exits. `run` keeps listening. `panel` shows the work [on a web page](#watching-it-work); `status` shows what needs you; `show T1` shows what a ticket's turns did; `log` shows what happened to every incoming message; `stop T1` stops a ticket.
 
 Without a config file, stoXastic listens only to `stoxastic ask`, allows only your OS user, and keeps everything under `.stoxastic/`.
+
+### Installing the command
+
+The examples here run `bin/stoxastic.js` from a clone. To have `stoxastic` as a command everywhere, link the clone, which then runs whatever the clone holds:
+
+```bash
+npm link
+```
+
+or pack it and install the package, which needs no clone afterwards and can be given to somebody else:
+
+```bash
+npm pack
+```
+
+```bash
+npm install -g ./stoxastic-0.1.0.tgz
+```
+
+stoXastic reads `stoxastic.config.json` and keeps `.stoxastic/` in the directory it is run from, so run it from one directory of its own, or name the config with `--config`.
 
 ### Before it starts
 
@@ -125,7 +145,7 @@ A worker's request comes from an issue, and the code it runs comes from a reposi
 | | A worker can | A worker cannot |
 | --- | --- | --- |
 | Write | Its own directory, its commits in the checkout, a package cache the workers share, a temporary directory | Anything else. Nothing in your home directory, and not the checkout's git config or hooks, which git would run as you |
-| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, the `.env` next to the config, stoXastic's state, and other tickets' directories |
+| Read | The rest of the machine, so compilers and tools work | `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.claude`, the cloud and container logins, the keychain, browser profiles, the `.env` next to the config, stoXastic's state, and other tickets' directories |
 | Reach | GitHub, the npm and PyPI registries, and services on this machine | Every other host |
 | See in its environment | The variables of the shell that started stoXastic | Provider keys, everything `.env` sets, and what the worker itself uses to reach its model |
 
@@ -188,6 +208,20 @@ N2  waiting for T4 to be merged
 ```
 
 **A note reaches later workers only after a person has merged the work it came from.** Until then it is one worker's word. So nothing an issue or a file says can talk a worker into leaving a standing instruction for every worker after it: a person merging that work is the gate. `stoxastic notes --keep N2` uses a note at once, and `--remove N2` deletes one. A turn may record five notes, and the newest twenty are told.
+
+## Watching it work
+
+```bash
+bin/stoxastic.js panel
+```
+
+prints the address of a page on this machine. It shows what needs you, what is in progress, and for each ticket what was said and what every turn did, a second after it is recorded. Run it beside `run` or `once`, or on its own to look back. Closing it stops no work.
+
+The page shows and does not decide. The one thing it can do is stop a ticket, as `stoxastic stop` does. Requests and replies still go where the conversation is, and each ticket says where that is.
+
+- **The address holds a key.** It is new at every start, and without it the panel gives out nothing. Workers are closed off from stoXastic's state but can reach services on this machine, so the panel must not be open to them.
+- **It listens on this machine only.** `--port <number>` gives it a fixed port.
+- **It shows what stoXastic records.** A tool call appears when it has finished, and tokens are counted when a turn ends. What the model wrote to itself is not recorded.
 
 ## Choosing where the model runs
 
@@ -368,7 +402,8 @@ The rules that matter:
 
 - **One Trigger, one Ticket.** Intake is idempotent, and each Source keeps its read position, so a restart replays nothing.
 - **A ticket follows its pull requests.** Their CI results, merge and close reach it without granting anything new: they wake open work only, and never resume ended work.
-- **Follow-ups need no mention.** An allowed person's later message on a thread with open work goes to that work. On finished work, it resumes the same session under the same Mandate, as long as the person who asked is still allowed.
+- **Follow-ups on open work need no mention.** An allowed person's later message on a thread with open work goes to that work.
+- **Finished work resumes only when asked.** A message that addresses the agent resumes the same session under the same Mandate, as long as the person who asked is still allowed. A "thanks" on a merged pull request starts nothing. `stoxastic ask --thread` always addresses the agent.
 - **Stop is final.** An allowed person saying "stop" to the agent ends the work on that thread. Stopped work receives nothing more; new work there needs a new request.
 - **Ready is a claim until stoXastic has proven it.** The worker's word reaches nobody. See [Proof before ready](#proof-before-ready).
 - **Limits pause, they do not fail.** A ticket stopped by a limit keeps its session and its place, and waits for a person. See [Limits](#limits).
@@ -386,7 +421,7 @@ The core (`src/core/`) is pure and has no dependencies. Sources and the Executor
 
 ## Not built yet
 
-Proactive work from written rules (with an observe-only mode first), a chat Source, and a web panel.
+Proactive work from written rules (with an observe-only mode first), and a chat Source.
 
 ## Development
 
@@ -394,4 +429,4 @@ Proactive work from written rules (with an observe-only mode first), a chat Sour
 npm run check
 ```
 
-runs the typecheck and the tests. GitHub Actions runs the same on every pull request, on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `STOXASTIC_TEST_SANDBOX=1` is set.
+runs the typecheck and the tests. `npm run smoke` packs stoXastic, installs the package in a temporary directory and checks that it works there, which catches a file left out of the package. `npm publish` runs both first. GitHub Actions runs them on every pull request, the first on Node 24 and 26. The tests that run commands in the real sandbox run on macOS; on Linux they are skipped unless `STOXASTIC_TEST_SANDBOX=1` is set.
