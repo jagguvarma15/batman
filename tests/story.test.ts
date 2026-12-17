@@ -87,6 +87,7 @@ test('a heading is the beginning of what was said, and never more than a line', 
   const long = `${'word '.repeat(10)}ends. ${'more '.repeat(40)}`;
   assert.equal(heading(long).title, `${'word '.repeat(10)}ends.`);
   assert.equal(heading('x'.repeat(300)).title.length, 140);
+  assert.equal(heading('seven77 '.repeat(40)).title, `${'seven77 '.repeat(17).trim()}…`, 'a word is kept whole or left out');
 });
 
 test('where a ticket stands is told as a way from the request to its result', () => {
