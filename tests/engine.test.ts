@@ -59,6 +59,21 @@ test('an allowed person addressing the agent opens one ticket and gets one ackno
   assert.equal(pending(state).length, 1);
 });
 
+test('a ticket is named by the first line of its request, and never by half a word', () => {
+  const titled = (text: string) => {
+    const state = emptyState();
+    intake(state, trigger({ text: `@stoxastic ${text}` }), policy);
+    return state.tickets.T1!.title;
+  };
+  assert.equal(titled('fix the login test\n\nIt fails on Mondays.'), 'fix the login test');
+  assert.equal(
+    titled('total() gives fractions of a cent when a discount does not divide evenly, such as 10% off 5 cents. Round it.'),
+    'total() gives fractions of a cent when a discount does not divide evenly, such…',
+  );
+  assert.equal(titled(`The login test fails on Mondays. ${'Look at the clock. '.repeat(5)}`), 'The login test fails on Mondays.');
+  assert.equal(titled(`see https://example.com/${'a'.repeat(100)}`).length, 80, 'one long word is cut, so that something of it is left');
+});
+
 test('messages that may not start work are recorded and ignored', () => {
   const state = emptyState();
   assert.equal(intake(state, trigger({ actor: { id: 'mallory', bot: false } }), policy)?.kind, 'ignore');

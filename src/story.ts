@@ -2,6 +2,7 @@
 // follow. Pure, and worked out from what was recorded alone. No model writes
 // any of it, so it costs nothing and says nothing that did not happen.
 
+import { headline } from './core/headline.ts';
 import { compact } from './core/limits.ts';
 import { stage, tokens, type Report, type Ticket, type Usage } from './core/model.ts';
 import { span } from './span.ts';
@@ -129,8 +130,7 @@ const LONGEST_TITLE = 140;
 /** The beginning of what a worker said, as a heading, and all of it when there is more. */
 export function heading(text: string): { title: string; said?: string } {
   const first = (text.split('\n').find((line) => line.trim()) ?? '').replace(/^[#>\s*-]+/, '').replace(/\*\*|`/g, '').trim();
-  const sentence = first.length > LONGEST_TITLE ? (/^.{20,}?[.!?](?=\s)/.exec(first)?.[0] ?? first) : first;
-  const title = (sentence.length > LONGEST_TITLE ? `${sentence.slice(0, LONGEST_TITLE - 1).trimEnd()}…` : sentence).replace(/:$/, '');
+  const title = headline(first, LONGEST_TITLE).replace(/:$/, '');
   return text.trim().replace(/:$/, '') === title ? { title } : { title, said: text.trim() };
 }
 

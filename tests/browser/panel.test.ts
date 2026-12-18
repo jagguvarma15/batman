@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { saveChange } from '../../src/change.ts';
+import { applyReport } from '../../src/core/engine.ts';
 import { openPanel, type Panel } from '../../src/panel/server.ts';
 import { statePath } from '../../src/runtime.ts';
-import { saveState } from '../../src/store.ts';
+import { loadState, saveState } from '../../src/store.ts';
 import { Trace, type TraceEvent } from '../../src/trace.ts';
 import { everyStage, limits } from '../stages.ts';
 
@@ -185,6 +186,70 @@ test('a page that cannot be true any more says so', () =>
     await panel.close();
     await page.getByText('The panel was closed.').waitFor();
     await page.getByRole('main').getByText('Which one?').waitFor();
+  }));
+
+test('a summary is copied as it would be shared, and a browser that refuses says so', () =>
+  withPanel(async ({ page, context, origin }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.goto(`${origin}/t/T6`);
+    await page.getByRole('button', { name: 'Copy summary' }).click();
+    await page.getByRole('button', { name: 'Copied' }).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /^# T6: <img src=x onerror=alert\(1\)> Fix the total\n/);
+    for (const part of ['> task 6', '## What was done', 'The total multiplies.']) assert.ok(copied.includes(part), part);
+
+    await page.getByRole('button', { name: 'Copy summary' }).waitFor();
+    await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new Error('no'))));
+    await page.getByRole('button', { name: 'Copy summary' }).click();
+    await page.getByRole('button', { name: 'Could not copy' }).waitFor();
+  }));
+
+test('a person who is elsewhere is told once when a ticket begins to need them, if they asked to be', () =>
+  withPanel(async ({ page, context, origin, stateDir }) => {
+    await context.grantPermissions(['notifications'], { origin });
+    await page.addInitScript(() => {
+      const told: Array<{ title: string; body?: string; notice: Notification }> = [];
+      const Real = window.Notification;
+      window.Notification = class extends Real {
+        constructor(title: string, options?: NotificationOptions) {
+          super(title, options);
+          told.push({ title, body: options?.body, notice: this });
+        }
+      };
+      Object.assign(window, { told });
+    });
+    await page.reload();
+    const told = () => page.evaluate(() => (window as unknown as { told: Array<{ title: string; body?: string }> }).told.map(({ title, body }) => ({ title, body })));
+    const leave = (away: boolean) =>
+      page.evaluate((hidden) => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      }, away);
+    const asks = (id: string, question: string) => {
+      const state = loadState(statePath(stateDir));
+      state.tickets[id]!.running = false;
+      applyReport(state, id, { kind: 'waiting', summary: question, question, at: new Date().toISOString() }, new Date().toISOString());
+      saveState(statePath(stateDir), state);
+    };
+
+    const notify = page.getByRole('switch', { name: 'Notify me when I am needed' });
+    assert.equal(await notify.getAttribute('aria-checked'), 'false', 'off until asked for');
+    await notify.click();
+    await page.waitForFunction(() => document.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'true');
+    await leave(true);
+    asks('T7', 'Which limit?');
+    await page.waitForFunction(() => document.title === '(6) stoXastic', undefined, { timeout: 5000 });
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await told(), [{ title: 'T7: Question', body: 'task 7' }], 'once, and nothing about what needed them already');
+
+    await page.evaluate(() => (window as unknown as { told: Array<{ notice: Notification }> }).told[0]!.notice.onclick!(new Event('click')));
+    await page.waitForURL(`${origin}/t/T7`);
+
+    await leave(false);
+    asks('T6', 'And this?');
+    await page.waitForFunction(() => document.title === '(7) stoXastic');
+    assert.equal((await told()).length, 1, 'nobody is told of what they are looking at');
   }));
 
 for (const colorScheme of ['light', 'dark'] as const) {

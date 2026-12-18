@@ -1,7 +1,7 @@
 import { QueryClient, useQuery } from '@tanstack/react-query';
 import type { ChangeView, OverviewView, StatsView, TicketView } from '../../src/panel/view.ts';
 import { key } from './key.ts';
-import { wantsNotice } from './notify.ts';
+import { useNotices } from './notify.ts';
 
 export type { ChangeView, OverviewView, StatsView, TicketView };
 export type Story = TicketView['story'];
@@ -39,7 +39,7 @@ export const queries = new QueryClient({
 
 export const useOverview = () =>
   // Asking on in the background is only for a person who wants to be told there.
-  useQuery({ queryKey: ['overview'], queryFn: () => ask<OverviewView>('/api/overview'), refetchIntervalInBackground: wantsNotice() });
+  useQuery({ queryKey: ['overview'], queryFn: () => ask<OverviewView>('/api/overview'), refetchIntervalInBackground: useNotices() });
 
 export const useTicket = (id: string) => useQuery({ queryKey: ['ticket', id], queryFn: () => ask<TicketView>(`/api/tickets/${id}`) });
 

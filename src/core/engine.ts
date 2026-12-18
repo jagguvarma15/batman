@@ -2,6 +2,7 @@
 // runtime persists the state after calling these.
 
 import { gate, isAllowed, type Policy } from './gate.ts';
+import { headline } from './headline.ts';
 import { openPullRequests, origin, tokens, type Disposition, type EndReason, type Input, type PullRequest, type Report, type State, type Ticket, type Trigger } from './model.ts';
 
 const STOP = /^(please\s+)?(stop|cancel|abort)(\s+(it|this|that|work|working|please))*[.!]?$/i;
@@ -129,7 +130,7 @@ export function intake(state: State, trigger: Trigger, policy: Policy, now = clo
   const ticket: Ticket = {
     id,
     name: [id.toLowerCase(), slug(text)].filter(Boolean).join('-'),
-    title: (text.split('\n')[0] ?? '').slice(0, 80),
+    title: headline((text.split('\n')[0] ?? '').trimEnd(), 80),
     source: trigger.source,
     threads: [trigger.thread],
     branch: '',
